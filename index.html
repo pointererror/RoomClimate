@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>室内环境 · 米家温湿度计</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f4;color:#173c38;font:15px -apple-system,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:30px 36px}
+header,.line,nav,.label,.device,footer,.title{display:flex;align-items:center;gap:10px}
+header,footer,.line{justify-content:space-between}
+header{margin-bottom:26px}
+h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:1px}h2{font-size:19px}
+.icon{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.logo{padding:9px;width:43px;height:43px;background:#146957;border-radius:14px;color:#fff;margin-right:4px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;border-radius:9px;padding:8px 14px;font-size:14px;transition:.2s}
+button:hover{background:#e3eeea}button:disabled{opacity:.6}
+body:not(.local) #sync,body:not(.local) #toggle{display:none}
+#toggle{border:1px solid #ccdad5;background:#fff;display:flex;gap:7px;align-items:center;padding:10px 16px;border-radius:12px}
+#toggle:hover{border-color:#146957}
+.device{gap:7px;font-size:14px;color:#486760}
+.device:before{content:'';width:8px;height:8px;border-radius:50%;background:#d99f52}
+.device.ok:before{background:#1a9976;box-shadow:0 0 0 4px #dcefe8}
+.hero{position:relative;overflow:hidden;background:linear-gradient(110deg,#103d3c,#1d6157 68%,#65a696);color:#fff;padding:30px 38px;border-radius:25px}
+.scene{position:absolute;right:0;bottom:0;width:65%;height:100%;pointer-events:none}
+.info{position:relative}
+.note{font-size:14px;color:#d5eae5}
+#badge{border-radius:20px;padding:6px 12px;background:#123e3c88;backdrop-filter:blur(8px);font-size:13px}
+.values{display:flex;align-items:flex-end;gap:42px;margin:32px 0 24px}
+.label{font-size:15px;gap:7px;color:#dcf4eb}
+.big{font-size:clamp(46px,6.8vw,80px);font-weight:500;line-height:1.15;letter-spacing:-3px}
+.unit{font-size:18px;color:#d5eae5;margin-left:7px}
+.sampleTime{margin-top:4px;font-size:13px;color:#d7ece8}.value{margin-top:9px;white-space:nowrap}
+#stamp{font-size:13px;color:#d7ece8}
+.panel{margin-top:26px}
+nav{gap:2px;background:#f0f4f2;border-radius:11px;padding:4px;color:#59716d}
+nav button[aria-pressed=true]{background:white;box-shadow:0 1px 5px #16362f18;color:#155b4d;font-weight:600}
+#sync,.primary{background:#126954;color:white;font-weight:500;display:flex;align-items:center;gap:7px;padding:11px 16px;border-radius:12px}
+#sync:hover,.primary:hover{background:#0c5646}
+#sync svg{width:17px;height:17px}
+#charts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:15px}
+article{background:#fff;border:1px solid #e1e9e4;border-radius:21px;padding:21px 19px 17px;min-width:0}
+article h3{display:flex;align-items:center;gap:7px;margin:0;font-size:16px}
+article .icon{color:var(--ink)}
+small,.legend{font-size:12px;color:#638079;font-weight:400}
+.place{height:194px;margin:15px 0 9px;position:relative}
+canvas{width:100%;height:100%;display:block;touch-action:pan-y}
+.tip{position:absolute;top:0;background:#123b36;color:white;border-radius:9px;font-size:12px;padding:6px 10px;line-height:1.6;pointer-events:none;white-space:pre-line}
+.summary{border-top:1px solid #e5efec;padding-top:13px;display:grid;grid-template-columns:repeat(3,1fr)}
+.summary span{display:grid;gap:5px;text-align:center;font-size:12px;color:#66837e}
+.summary span+span{border-left:1px solid #edf2ef}
+.summary b{font-size:18px;color:#183e37;font-weight:550}
+.history-header{position:relative}
+.history-info{display:grid;place-items:center;width:30px;height:30px;margin:-5px -6px;padding:0;border-radius:50%;color:#62847c}
+.history-info[aria-expanded=true],.history-info:hover{color:#106d59;background:#e6f4ee}
+.history-info svg{width:17px;height:17px}
+.history-note{position:absolute;z-index:2;top:calc(100% + 10px);left:0;width:min(290px,100%);padding:15px 16px;background:white;border:1px solid #dce9e3;border-radius:14px;box-shadow:0 6px 24px #123b3626;font-size:13px;line-height:1.6}
+.history-note strong{font-size:14px}
+.history-note div{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;color:#106d59;margin:8px 0;font-weight:500}
+.history-note p{color:#526e68}
+.legend{display:flex;align-items:center;gap:15px;margin-top:12px;flex-wrap:wrap}
+.legend span:before{content:"";display:inline-block;width:18px;height:3px;vertical-align:middle;background:#11836a;margin-right:6px;border-radius:2px}
+.legend span+span:before{height:10px;background:#11836a40}
+#hint{font-size:13px}
+footer{color:#648079;font-size:13px;padding:16px 0;flex-wrap:wrap}
+dialog{color:inherit;width:min(420px,92vw);border:none;padding:32px;border-radius:24px;text-align:center;box-shadow:0 22px 60px #09292427}
+dialog::backdrop{background:#082d2b70;backdrop-filter:blur(4px)}
+dialog p{font-size:14px;line-height:1.8;color:#53726b;margin:13px 0;white-space:pre-line}
+dialog strong{display:block;font-size:24px;color:#10755d;margin:16px 0}
+dialog button{margin:12px auto 0;background:#f0f4f2}
+dialog .icon{width:46px;height:46px;padding:10px;border-radius:16px;background:#e5f5ed;color:#127056;margin-bottom:16px}
+progress{width:100%;accent-color:#10755d}
+@media(max-width:960px){#charts{gap:8px}article{padding:16px 10px}main{padding:22px 16px}.summary b{font-size:16px}article small{font-size:11px}}
+@media(max-width:760px){
+main{padding:23px 14px}h1{font-size:19px}.logo{width:36px;height:36px;padding:6px}
+header{flex-wrap:wrap;margin-bottom:16px}header .line{gap:12px}#toggle{padding:7px 10px}
+.hero{padding:22px 18px;border-radius:18px}.scene{opacity:.55;width:82%}
+.values{gap:20px;margin:28px 0;flex-wrap:wrap}.values>div:first-child{width:100%}.big{font-size:43px}.unit{font-size:14px}
+.label{font-size:14px}.note{font-size:12px}#badge{font-size:11px;padding:4px 7px}
+.line{flex-wrap:wrap}nav button{padding:7px 11px;font-size:13px}#charts{grid-template-columns:1fr;gap:14px}article{padding:18px}.place{height:165px}#sync{padding:8px 10px}
+}
+</style>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="air" viewBox="0 0 24 24"><path d="M3 8h10a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M5 16h9a3 3 0 1 1-3 3"/></symbol>
+<symbol id="thermometer" viewBox="0 0 24 24"><path d="M14 13a5 5 0 1 1-6 0V5a3 3 0 0 1 6 0zM11 9v8m6-11h3m-3 4h2"/><circle cx="11" cy="17" r="1"/></symbol>
+<symbol id="drop" viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13ZM8.5 15q0 2.5 2.5 3"/></symbol>
+</svg>
+<main>
+<header><div class="title"><svg class="icon logo"><use href="#air"/></svg><h1>室内环境</h1></div>
+<div class="line" style="gap:20px"><span id="status" class="device" role="status">正在启动</span><button id="sync"><svg class="icon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></svg>同步记录</button><button id="toggle">暂停采集</button></div></header>
+<section class="hero">
+<svg class="scene" viewBox="0 0 700 310" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs>
+<radialGradient id="halo"><stop stop-color="#f9e8af" stop-opacity=".55"/><stop offset="1" stop-color="#fce8ab" stop-opacity="0"/></radialGradient>
+<linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".85" stop-color="white"/></linearGradient>
+<mask id="mist"><rect width="700" height="310" fill="url(#fade)"/></mask>
+<path id="pine" d="M0 0l-5 14h2l-6 10h4l-7 12h10v6h4v-6h10L5 24h4L3 14h2Z"/>
+</defs>
+<g mask="url(#mist)">
+<circle cx="505" cy="116" r="202" fill="url(#halo)"/><circle cx="505" cy="116" r="42" fill="#ffebba"/>
+<path d="M0 190Q80 146 180 172T345 151Q380 140 412 152T510 161Q585 140 622 114T700 89V310H0" fill="#97c5ad"/>
+<path d="M0 200Q80 250 219 181T422 181Q474 215 548 172T700 132V310H0" fill="#5c9e89"/>
+<path d="M0 244Q140 167 295 210T515 216Q616 162 700 179V310H0" fill="#327969"/>
+<path d="M0 241Q120 193 212 228T419 253Q503 228 568 220T700 161V310H0" fill="#1e6053"/>
+<g fill="#10493f" id="trees"></g>
+<path d="M0 280Q115 230 258 265T465 278Q593 266 700 209V310H0" fill="#10493f"/>
+<path d="M390 93q10-3 15 5 5-11 16-11M432 76q6-2 10 3 3-6 9-6M368 116q6-2 10 3 3-6 9-6" stroke="#184d44" stroke-width="2" fill="none"/>
+</g></svg>
+<div class="info">
+<div class="line note"><span>米家智能温湿度计 3 Pro</span><span id="badge">电量 —</span></div>
+<div class="values">
+<div><div class="label"><svg class="icon"><use href="#air"/></svg>二氧化碳</div><div class="value"><span class="big" id="co2">—</span><span class="unit">ppm</span></div><div class="sampleTime" id="co2Time"></div></div>
+<div><div class="label"><svg class="icon"><use href="#thermometer"/></svg>温度</div><div class="value"><span class="big" id="temp">—</span><span class="unit">°C</span></div><div class="sampleTime" id="tempTime"></div></div>
+<div><div class="label"><svg class="icon"><use href="#drop"/></svg>相对湿度</div><div class="value"><span class="big" id="humidity">—</span><span class="unit">%</span></div><div class="sampleTime" id="humidityTime"></div></div>
+</div><p id="stamp">等待首次读取</p></div>
+</section>
+<section class="panel">
+<div class="line"><h2>变化趋势</h2><nav id="ranges"><button data-n="1">1 小时</button><button data-n="6">6 小时</button><button data-n="24">24 小时</button><button data-n="168">7 天</button></nav></div>
+<div id="charts"></div>
+<aside id="historyNote" class="history-note" hidden>
+  <strong>CO₂ 历史记录条件</strong>
+  <div><span>温度 10–40°C</span><span>相对湿度 20%–80%</span></div>
+  <p>任一项超出范围时，设备上的 CO₂ 标识会闪烁。此时仍可能看到实时读数，但设备不会保存这段时间的 CO₂ 记录。</p>
+</aside>
+<div class="legend"><span>实测读数</span><span>设备每小时最低至最高</span>平均值仅按实测读数计算，缺失时段留空。</div>
+</section>
+<dialog id="dialog" aria-labelledby="syncTitle">
+<svg class="icon"><use href="#air"/></svg>
+<h2 id="syncTitle">同步记录</h2>
+<p id="message" role="status"></p><progress id="progress" hidden></progress>
+<strong id="detail"></strong><button id="dismiss">取消同步</button>
+</dialog>
+<footer><span id="hint"></span><span id="access">局域网只读 · 数据保存在采集电脑</span></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const local=location.hostname==='127.0.0.1'
+document.body.classList.toggle('local',local)
+if(local)$('access').textContent='本机管理 · 局域网免密码查看'
+const clock = t => new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false})
+const date = t => new Date(t*1000).toLocaleDateString('zh-CN')+' '+clock(t)
+const now = () => Math.floor(Date.now()/1000)
+const statuses = {listening:'监听广播中',keychain:'钥匙串未解锁',connected:'蓝牙已连接',scanning:'等待连接',starting:'正在启动',permission:'等待蓝牙授权',connecting:'正在连接',paused:'采集已暂停',denied:'蓝牙未授权',off:'蓝牙已关闭',error:'采集异常',offline:'本机服务离线'}
+let hours=24, data={rows:[],hourly:[]}, online=false, hover=null
+for(let i=0;i<68;i++){
+  const x=362+i*5.2, k=(x-362)/338, scale=.28+k*(.38+Math.abs(Math.sin(i*71))*.91)
+  const y=284-68*k*k-36*scale
+  $('trees').insertAdjacentHTML('beforeend','<use href="#pine" transform="translate('+x+' '+y+') scale('+scale+')"/>')
+}
+function render(){
+  const current=online?data.status:'offline'
+  const latest=data.rows.length?data.rows:(data.latest?[data.latest]:[])
+  const row=[null,null,null,null]
+  for(const [i,field] of ['','temp','humidity','co2'].entries()){
+    if(!i)continue
+    const reading=latest.findLast(r=>r[i]!=null)
+    row[i]=reading?reading[i]:data.previous?.sample[i]
+    const time=$(field+'Time')
+    time.textContent=reading?(new Date(reading[0]*1000).toDateString()===new Date().toDateString()
+      ?clock(reading[0]):date(reading[0])):data.previous?'':'等待读数'
+    time.title=reading?date(reading[0]):''
+  }
+  const receiving=current==='listening' && data.seen>0 && now()-data.seen<240
+  const fresh=(current==='connected' && data.latest && now()-data.latest[0]<80) || receiving
+  const pause=['paused','error','keychain'].includes(current)
+  $('status').textContent=current==='connected'&&!fresh?'等待新数据':statuses[current] || '等待连接'
+  $('sync').disabled=!online
+  if(receiving) $('status').textContent='广播采集中'
+  $('status').classList.toggle('ok',!!fresh)
+  $('toggle').textContent=pause?'恢复采集':'暂停采集'
+  $('toggle').disabled=!online
+  $('temp').textContent=row[1]?.toFixed(1)??'—'
+  $('humidity').textContent=row?.[2]??'—'
+  $('co2').textContent=row?.[3]??'—'
+  $('badge').textContent='电量 '+(data.battery?data.battery[1]+'%':data.previous?data.previous.battery+'%':'—')
+  $('badge').title=data.battery?date(data.battery[0]):''
+  let stamp='等待首次读取'
+  if(data.latest) stamp=(fresh?'最近采集  ':'上次读数  ')+date(data.latest[0])
+  else if(data.previous) stamp='上次实测  '+data.previous.day+'（未记录时刻）'
+  if(['listening','scanning'].includes(current) && data.seen && data.seen!==data.latest?.[0]) stamp+='  ·  最近广播  '+date(data.seen)
+  $('stamp').textContent=stamp
+  const hints={
+    listening:'自动接收蓝牙广播，无需按键。各项读数按各自的接收时间更新。',
+    keychain:'请解锁 Mac 登录钥匙串，然后恢复采集。',
+    scanning:(data.seen && now()-data.seen<100?'收到广播，尚未读到新数值。':'')+'请退出手机上的设备详情页，再短按温湿度计按钮。',
+    connected:fresh?'已订阅实时通知，每 30 秒补读一次。':'正在等待新的传感器读数。',
+    paused:'已释放蓝牙连接，历史记录仍保留。',
+    permission:'请在系统提示中允许终端使用蓝牙。',
+    off:'请打开 Mac 蓝牙。',
+    denied:'请在系统设置的隐私与安全性中允许蓝牙访问。',
+    offline:'请重新运行「启动环境监测.command」。',
+    error:'请恢复采集，或检查启动窗口中的错误。'
+  }
+  $('hint').textContent=local ? (hints[current] || '正在连接温湿度计…')
+    : online?'读数每 5 秒刷新，采集和同步由本机管理。':'暂时无法连接采集电脑。'
+  draw()
+}
+const charts=[
+  {i:3,name:'二氧化碳',icon:'air',unit:'ppm',color:'#11836a',tick:10},
+  {i:1,name:'温度',icon:'thermometer',unit:'°C',color:'#c87831',tick:0.1},
+  {i:2,name:'相对湿度',icon:'drop',unit:'%',color:'#387fc1',tick:1}
+]
+const two=n=>String(n).padStart(2,'0')
+function axisLabel(t){
+  const d=new Date(t*1000)
+  return hours===168?(d.getMonth()+1)+'/'+d.getDate():two(d.getHours())+':'+two(d.getMinutes())
+}
+function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v))}
+for(const chart of charts){
+  const card=document.createElement('article')
+  card.style.setProperty('--ink',chart.color)
+  card.innerHTML='<div class="line"><h3><svg class="icon"><use href="#'+chart.icon+'"/></svg>'+chart.name+
+    '<small>'+chart.unit+'</small></h3><small></small></div>'+
+    '<div class="place"><canvas aria-label="'+chart.name+'变化趋势"></canvas><div class="tip" hidden></div></div>'+
+    '<div class="summary"><span>最低<b></b></span><span>最高<b></b></span><span>实测平均<b></b></span></div>'
+  if(chart.icon==='air'){
+    const header=card.querySelector('.line')
+    const note=$('historyNote')
+    const info=document.createElement('button')
+    info.className='history-info'
+    info.setAttribute('aria-label','二氧化碳历史记录说明')
+    info.setAttribute('aria-controls',note.id)
+    info.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.5"/></svg>'
+    header.classList.add('history-header')
+    header.querySelector('h3').append(info)
+    header.append(note)
+    function showNote(open){
+      note.hidden=!open
+      info.setAttribute('aria-expanded',String(open))
+    }
+    showNote(false)
+    info.onclick=()=>showNote(note.hidden)
+    document.addEventListener('click',e=>{
+      if(!note.hidden&&!info.contains(e.target)&&!note.contains(e.target))showNote(false)
+    })
+    info.onblur=()=>showNote(false)
+    document.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&!note.hidden)showNote(false)
+    })
+  }
+  $('charts').appendChild(card)
+  chart.canvas=card.querySelector('canvas')
+  chart.tip=card.querySelector('.tip')
+  chart.values=card.querySelectorAll('b')
+  chart.count=card.querySelector('.line > small')
+  chart.canvas.onpointermove=e=>{
+    const ratio=(e.clientX-chart.canvas.getBoundingClientRect().left-40)/(chart.canvas.clientWidth-61)
+    hover=clamp(ratio,0,1)
+    draw()
+  }
+  chart.canvas.onpointerleave=()=>{hover=null;draw()}
+}
+function draw(){
+  const end=now(), start=end-hours*3600
+  for(const c of charts){
+    const {i,canvas,tip,color}=c
+    const fmt=v=>v==null?'—':v.toFixed(i===1?1:0)
+    const samples=data.rows.filter(r=>r[0]>=start && r[0]<=end && r[i]!=null)
+    const offset=i*2-1
+    const ranges=(data.hourly||[]).filter(r=>r[0]>=start && r[0]<=end && r[offset]!=null)
+    const vals=samples.map(r=>r[i])
+    const bounds=ranges.flatMap(r=>[r[offset],r[offset+1]]).concat(vals)
+    const min=bounds.length?Math.min(...bounds):null, max=bounds.length?Math.max(...bounds):null
+    c.count.textContent=samples.length+' 次实测 · '+ranges.length+' 条历史'
+    c.values[0].textContent=fmt(min)
+    c.values[1].textContent=fmt(max)
+    c.values[2].textContent=vals.length?(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1):'—'
+    const ctx=canvas.getContext('2d'), w=canvas.clientWidth, h=canvas.clientHeight, scale=devicePixelRatio||1
+    canvas.width=w*scale;canvas.height=h*scale;ctx.scale(scale,scale)
+    const left=40,right=w-21,top=14,bottom=h-30
+    const step=Math.max(c.tick,Math.ceil((max-min)/(3*c.tick))*c.tick)
+    const low=Math.max(i===1?-30:0,Math.floor((min-step*.5)/c.tick)*c.tick, max-4*step)
+    const x=t=>left+(right-left)*(t-start)/(end-start)
+    const y=v=>bottom-(bottom-top)*(v-low)/(4*step)
+    ctx.font='11px -apple-system,sans-serif'
+    ctx.textAlign='right'
+    for(let j=0;j<=4;j++){
+      const py=bottom-(bottom-top)*j/4
+      ctx.fillStyle='#edf2ef';ctx.fillRect(left,py,right-left,1)
+      ctx.fillStyle='#69857e'
+      if(bounds.length)ctx.fillText(fmt(low+j*step),left-7,py+4)
+    }
+    ctx.textAlign='center'
+    const ticks=w<295?3:4
+    for(let j=0;j<=ticks;j++){
+      const time=start+(end-start)*j/ticks
+      ctx.fillText(axisLabel(time),x(time),h-6)
+    }
+    tip.hidden=true
+    if(!bounds.length){
+      ctx.fillStyle='#66817a'
+      ctx.fillText('此时段暂无有效读数',(left+right)/2,h*.4)
+      continue
+    }
+    // 时间轴上每个色块表示设备记录的一个小时，不把极值均摊成采样点。
+    const bandWidth=Math.max(1,(right-left)/hours)
+    ctx.fillStyle=color+'40'
+    for(const r of ranges){
+      const bx=Math.max(left,x(r[0])-bandWidth)
+      ctx.fillRect(bx,y(r[offset+1]),Math.max(1,x(r[0])-bx),Math.max(2,y(r[offset])-y(r[offset+1])))
+    }
+    ctx.strokeStyle=color;ctx.lineWidth=2;ctx.lineJoin='round';ctx.beginPath()
+    samples.forEach((r,j)=>{
+      if(!j || r[0]-samples[j-1][0]>600)ctx.moveTo(x(r[0]),y(r[i]))
+      else ctx.lineTo(x(r[0]),y(r[i]))
+    })
+    ctx.stroke()
+    function dot(r,radius){
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(r[0]),y(r[i]),radius,0,2*Math.PI);ctx.fill()
+    }
+    samples.forEach((r,j)=>dot(r,j===samples.length-1?3.5:samples.length>100?1.2:2.4))
+    if(hover==null)continue
+    const t=start+hover*(end-start), px=x(t)
+    ctx.strokeStyle='#54746e88';ctx.setLineDash([3,4]);ctx.lineWidth=1
+    ctx.beginPath();ctx.moveTo(px,top);ctx.lineTo(px,bottom);ctx.stroke()
+    const near=samples.reduce((a,b)=>!a||Math.abs(b[0]-t)<Math.abs(a[0]-t)?b:a,null)
+    const band=ranges.find(r=>r[0]>=t&&r[0]-t<3600)
+    const details=[date(t).slice(5,-3)]
+    if(near && Math.abs(near[0]-t)<=Math.min(300,Math.max(60,3600*hours*8/(right-left)))){
+      dot(near,4)
+      details.push(clock(near[0])+'  '+fmt(near[i])+' '+c.unit)
+    }
+    if(band)details.push('小时范围 '+fmt(band[offset])+' – '+fmt(band[offset+1])+' '+c.unit)
+    if(details.length===1)details.push('暂无读数')
+    tip.textContent=details.join('\n')
+    tip.hidden=false
+    tip.style.left=clamp(px<right/2?px+6:px-tip.offsetWidth-6,0,w-tip.offsetWidth)+'px'
+  }
+}
+for(const b of $('ranges').children){
+  b.setAttribute('aria-pressed',+b.dataset.n===hours)
+  b.onclick=()=>{
+    hours=+b.dataset.n
+    for(const other of $('ranges').children)other.setAttribute('aria-pressed',other===b)
+    hover=null;draw()
+  }
+}
+async function request(path,method='GET'){
+  const res=await fetch(path,{method,signal:AbortSignal.timeout(6000)})
+  if(!res.ok)throw Error('本机服务连接失败')
+  return res.json()
+}
+async function refresh(){
+  try{data=await request('/api');online=true}catch{online=false}
+  render()
+}
+$('toggle').onclick=async()=>{
+  $('toggle').disabled=true
+  try{await request(['paused','error','keychain'].includes(data.status)?'/resume':'/pause','POST')}
+  finally{refresh()}
+}
+const errors={
+  timeout:'未收到可连接广播。请确认设备在附近，手机已退出设备详情页。',
+  connect:'连接失败，请关闭其他蓝牙连接后重试。',off:'请先打开 Mac 蓝牙。',
+  denied:'请允许蓝牙访问。',keychain:'请在 Mac 上允许读取这台设备的钥匙串条目。',authorization:'等待钥匙串授权超时，请重新同步。',
+  unpaired:'请先完成本机配对。',unsupported:'设备未提供兼容的历史记录通道。',
+  format:'历史数据格式或时间异常，本次未保存。',storage:'写入本地数据库失败。',launch:'同步程序无法启动。',
+  disconnect:'蓝牙连接中断，本次未保存。',gap:'设备返回的记录不连续，本次未保存。',stalled:'传输超时，本次未保存。'
+}
+let busy=false, syncTimer, syncing=false
+function showSync(s){
+  const {phase,received,total,added,missing}=s
+  const waiting=phase==='waiting'
+  busy=['starting','waiting','connecting','reading','cancelling'].includes(phase)
+  $('progress').hidden=phase!=='reading'
+  $('progress').max=total||1;$('progress').value=received||0
+  $('dismiss').textContent=busy?'取消同步':'关闭'
+  $('dismiss').disabled=phase==='cancelling'
+  $('dismiss').classList.toggle('primary',!busy)
+  $('syncTitle').textContent=({starting:'正在准备同步',waiting:'请短按温湿度计按钮',connecting:'正在连接温湿度计',reading:'正在读取历史记录',done:'同步完成',error:'未完成同步',cancelled:'已取消同步',cancelling:'正在取消同步'})[phase]||'同步记录'
+  $('message').textContent=({
+    starting:'请在 Mac 上允许 history-sync 访问温湿度计的钥匙串条目。看到倒计时后再按设备按钮。',waiting:'请先退出手机米家设备详情页，再短按一次温湿度计上的实体按钮。连接后将自动读取历史记录。',
+    connecting:'已发现配对设备，正在建立蓝牙连接。',reading:'正在核对设备记录，完成后会自动断开直连。',
+    done:'读取 '+total+' 条小时记录，跳过 '+(total-added)+' 条已有记录。'+(missing?'\n其中 '+missing+' 条缺少 CO₂ 读数。':''),
+    cancelled:'本次未保存新的历史记录。',error:errors[s.error]||'未能完整读取设备记录，请重试。'
+  })[phase]||''
+  $('detail').textContent=phase==='done'?'新增 '+added+' 条':waiting?Math.max(0,s.deadline-now())+' 秒':phase==='reading'?received+' / '+total:''
+}
+async function checkSync(action){
+  clearTimeout(syncTimer)
+  if(syncing)return
+  syncing=true
+  try{
+    const s=await request(action||'/sync',action?'POST':'GET')
+    showSync(s)
+    if(busy)syncTimer=setTimeout(()=>checkSync(),500)
+    else refresh()
+  }catch{
+    showSync({phase:'error'})
+    $('message').textContent='暂时无法连接本机服务，无法确认同步结果。'
+  }finally{syncing=false}
+}
+$('sync').onclick=()=>{
+  $('dialog').showModal()
+  showSync({phase:'starting'})
+  checkSync('/sync')
+}
+function dismiss(){
+  if(!busy){$('dialog').close();return}
+  if(syncing){setTimeout(dismiss,100);return}
+  checkSync('/sync/cancel')
+}
+$('dismiss').onclick=dismiss
+$('dialog').oncancel=e=>{e.preventDefault();dismiss()}
+window.addEventListener('resize',draw)
+refresh();setInterval(refresh,5000)
+</script>
+</html>

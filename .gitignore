@@ -1,0 +1,12 @@
+.local/
+__pycache__/
+.DS_Store
+*.app/
+*.zip
+*.dmg
+*.p12
+*.pem
+*.key
+Device.bin
+.env
+.env.*
