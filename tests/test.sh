@@ -29,7 +29,7 @@ swiftc -module-cache-path .local/swift Native/CollectionRecovery.swift tests/Col
 .local/checkRecovery
 swiftc -module-cache-path .local/swift Native/WidgetRecovery.swift tests/WidgetRecoveryTests.swift -o .local/checkWidgetRecovery
 .local/checkWidgetRecovery
-swiftc -module-cache-path .local/swift -D NATIVE HistorySync.swift Native/AutomaticHistory.swift tests/AutomaticHistoryTests.swift -o .local/checkAutomaticHistory
+swiftc -module-cache-path .local/swift -D NATIVE MiBeaconScan.swift HistorySync.swift Native/AutomaticHistory.swift tests/AutomaticHistoryTests.swift -o .local/checkAutomaticHistory
 .local/checkAutomaticHistory
 swiftc -module-cache-path .local/swift Native/Shared.swift Native/Trend.swift tests/TrendTests.swift -o .local/checkTrend
 .local/checkTrend

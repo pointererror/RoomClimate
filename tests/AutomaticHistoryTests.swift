@@ -10,6 +10,13 @@ struct AutomaticHistoryTests {
             HistorySync.matches([CBAdvertisementDataIsConnectable: NSNumber(value: can),
                                  CBAdvertisementDataServiceDataKey: [CBUUID(string:"FE95"):bytes]], address: address)
         }
+        precondition(MiBeaconScan.service == CBUUID(string:"FE95"))
+        let otherService = CBUUID(string:"180F")
+        let fields = [CBAdvertisementDataServiceDataKey: [otherService:frame]]
+        precondition(MiBeaconScan.frame(in: fields) == nil)
+        precondition(MiBeaconScan.frame(in: [:]) == nil)
+        let both = [CBAdvertisementDataServiceDataKey: [otherService:Data(), MiBeaconScan.service:frame]]
+        precondition(MiBeaconScan.frame(in: both) == frame)
         precondition(matches(frame))
         precondition(!matches(frame, false))
         precondition(!matches(frame.dropLast()))

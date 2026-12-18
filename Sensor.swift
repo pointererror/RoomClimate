@@ -40,15 +40,14 @@ final class Sensor: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         clear()
         guard central.state == .poweredOn else { return }
         emit(beacon == nil ? "scanning" : "listening")
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        MiBeaconScan.start(central)
     }
 
     func centralManager(_ manager: CBCentralManager, didDiscover p: CBPeripheral,
                         advertisementData info: [String: Any], rssi: NSNumber) {
         guard device == nil, rssi.intValue < 0, rssi.intValue > -70,
               selected == nil || selected == p.identifier,
-              let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
-              let data = fields[CBUUID(string: "FE95")], data.count >= 5,
+              let data = MiBeaconScan.frame(in:info), data.count >= 5,
               data[2] == 0xb9, data[3] == 0x9a else { return }
         if beacon != nil {
             let values = beacon?.read(data) ?? []

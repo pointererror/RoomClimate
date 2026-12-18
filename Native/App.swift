@@ -79,7 +79,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         case .poweredOn:
             data.listeningSince = Date()
             data.status = "监听中"
-            central.scanForPeripherals(withServices:nil,options:[CBCentralManagerScanOptionAllowDuplicatesKey:true])
+            MiBeaconScan.start(central)
         case .unauthorized: data.status = "请允许蓝牙访问"
         case .poweredOff: data.status = "蓝牙已关闭"
         default: data.status = "蓝牙准备中"
@@ -87,8 +87,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         save()
     }
     func centralManager(_ central:CBCentralManager,didDiscover peripheral:CBPeripheral,advertisementData info:[String:Any],rssi:NSNumber) {
-        guard manager === central,channel.ownsLock,let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID:Data],
-              let frame = fields[CBUUID(string:"FE95")] else { return }
+        guard manager === central,channel.ownsLock,let frame = MiBeaconScan.frame(in:info) else { return }
         // 按键广播可能没有实测值，必须在实时数据解密和去重前判断。
         if HistorySync.matches(info, address: pair.prefix(6)),
            automaticHistory.observe(at: ProcessInfo.processInfo.systemUptime, busy: syncing) {

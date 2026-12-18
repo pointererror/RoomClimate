@@ -79,7 +79,7 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         switch manager.state {
         case .poweredOn:
             emit("waiting")
-            manager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+            MiBeaconScan.start(manager)
         case .unauthorized: finish("denied")
         case .unsupported, .poweredOff: finish("off")
         default: break
@@ -89,8 +89,7 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 监听与连接阶段共用相同的型号、地址及可连接标记检查。
     static func matches(_ info: [String: Any], address: Data) -> Bool {
         guard (info[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true,
-              let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
-              let frame = fields[CBUUID(string: "FE95")], frame.count >= 11 else { return false }
+              let frame = MiBeaconScan.frame(in:info), frame.count >= 11 else { return false }
         return frame[2] == 0xb9 && frame[3] == 0x9a && frame[0] & 16 != 0 && frame[5..<11] == address
     }
 
