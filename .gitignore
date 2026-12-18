@@ -7,6 +7,5 @@ __pycache__/
 *.p12
 *.pem
 *.key
-Device.bin
 .env
 .env.*
