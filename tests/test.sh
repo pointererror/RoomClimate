@@ -25,3 +25,5 @@ swiftc -module-cache-path .local/swift Native/WidgetRefresh.swift tests/WidgetRe
 .local/checkRefresh
 swiftc -module-cache-path .local/swift Native/Shared.swift tests/SignalTests.swift -o .local/checkSignal
 .local/checkSignal
+swiftc -module-cache-path .local/swift Native/CollectionRecovery.swift tests/CollectionRecoveryTests.swift -o .local/checkRecovery
+.local/checkRecovery

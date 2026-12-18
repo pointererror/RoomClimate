@@ -25,6 +25,7 @@ struct Request: Codable {
     var date = Date()
 }
 struct CollectorState: Codable {
+    var pid: Int32?
     var session: UUID
     var acknowledged: UUID?
     var syncing: Bool
@@ -79,7 +80,7 @@ final class Channel {
         return flock(handle,LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK
     }
     func publish(syncing:Bool,message:String) throws {
-        let state = CollectorState(session:session,acknowledged:acknowledged,syncing:syncing,message:message)
+        let state = CollectorState(pid:getpid(),session:session,acknowledged:acknowledged,syncing:syncing,message:message)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let bytes = try encoder.encode(state)
@@ -94,6 +95,10 @@ final class Channel {
             outstanding = nil
         }
         return state
+    }
+    func hasLiveReport() -> Bool {
+        guard let pid = state()?.pid, pid > 0 else { return false }
+        return kill(pid, 0) == 0
     }
     func send(_ action:Action) throws {
         guard let state = state(), occupied(), !waiting else { throw CocoaError(.fileWriteUnknown) }
@@ -181,7 +186,7 @@ extension Room {
         serviceError = ""
         do {
             if enabled { try Channel.agent.register() }
-            else { try Channel.agent.unregister() }
+            else if Channel.agent.status != .notRegistered { try Channel.agent.unregister() }
         } catch {
             let e = error as NSError
             serviceError = "后台设置失败（\(e.domain) \(e.code)）"
@@ -205,13 +210,17 @@ extension Room {
 
 struct CollectionSwitch: View {
     @ObservedObject var room:Room
+    @ObservedObject private var updates = Updates.shared
     var body: some View {
         if room.serviceStatus == .requiresApproval {
             Button("允许后台采集") { SMAppService.openSystemSettingsLoginItems() }
         }
         Toggle("采集",isOn:Binding(
-            get: { room.serviceStatus == .enabled || room.serviceStatus == .requiresApproval },
-            set: { room.setBackground($0) }
+            get: { updates.recovering || room.serviceStatus == .enabled || room.serviceStatus == .requiresApproval },
+            set: { enabled in
+                updates.cancelRecovery()
+                room.setBackground(enabled)
+            }
         )).toggleStyle(.switch).disabled(room.busy)
           .help("开启后登录时自动采集，退出应用也会继续。关闭后停止蓝牙监听和同步，保留历史。")
     }

@@ -151,6 +151,7 @@ private struct MetricCard: View {
 
 struct Panel: View {
     @ObservedObject var room:Room
+    @ObservedObject private var updates = Updates.shared
     @ViewState private var hours = 24
     @ViewState private var offset = 0
     @ViewState private var details = false
@@ -168,11 +169,13 @@ struct Panel: View {
                     Text(signal.text).font(.caption).foregroundStyle(.secondary)
                     if !room.data.battery.isEmpty { Text("电量 "+room.data.battery).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
-                    Button { Updates.shared.check() } label: {
-                        Image(systemName:"arrow.down.circle")
-                            .frame(width:39,height:24)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("检查更新").accessibilityLabel("检查更新")
+                    if updates.available {
+                        Button { updates.check() } label: {
+                            Image(systemName:"arrow.down.circle")
+                                .frame(width:39,height:24)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("有新版本，点击查看").accessibilityLabel("查看更新")
+                    }
                     CollectionSwitch(room:room)
                     Button(room.syncing ? "取消同步" : "同步记录") {
                         room.dispatch(room.syncing ? .cancel : .sync)
