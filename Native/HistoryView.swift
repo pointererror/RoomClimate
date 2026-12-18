@@ -157,7 +157,9 @@ struct Panel: View {
     @ViewState private var details = false
     var body: some View {
         TimelineView(.periodic(from:.now,by:60)) { context in
-            let signal = room.data.signal(at:context.date)
+            let signal: (text:String, color:Color) = updates.recovering
+                ? ("正在恢复后台采集…", .orange)
+                : room.data.signal(at:context.date)
             let span = Double(hours)*3600
             let end = context.date.addingTimeInterval(-Double(offset)*span)
             let start = end.addingTimeInterval(-span)
@@ -230,6 +232,9 @@ struct Panel: View {
                 }.font(.caption).foregroundStyle(.secondary)
             }.padding(22).monospacedDigit()
         }.frame(minWidth:860,idealWidth:940,maxWidth:1400)
+        .onChange(of:updates.recovering) {
+            if !updates.recovering { room.refreshService() }
+        }
     }
 }
 

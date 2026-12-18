@@ -90,7 +90,9 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
                 } catch {
                     NSLog("恢复后台采集时注册状态变更失败，错误码 %ld", (error as NSError).code)
                 }
-                do { try await Task.sleep(for:.seconds(2)) }
+                // 注销完成后再等两秒。其余阶段每秒检查，服务一旦就绪就结束恢复。
+                let delay = step == .unregister ? CollectionRecovery.registrationDelay : 1
+                do { try await Task.sleep(for:.seconds(delay)) }
                 catch { return }
             }
         }
