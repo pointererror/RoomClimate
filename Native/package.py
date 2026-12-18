@@ -5,8 +5,8 @@ root = Path(__file__).resolve().parent.parent
 os.chdir(root)
 test = os.environ.get('ROOM_TEST') == '1'
 identifier = 'local.room.climate.updatecheck' if test else 'local.room.climate'
-version = '1.5.4'
-build = '15'
+version = '1.0.0'
+build = '1'
 if test:
     version = os.environ.get('TEST_VERSION','1.5')
     build = os.environ.get('TEST_BUILD','11')

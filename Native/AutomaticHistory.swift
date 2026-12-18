@@ -6,16 +6,27 @@ struct AutomaticHistory {
     private var eligibleAt: TimeInterval?
     private var attempts = 0
     private var inFlight = false
-    private var blocked = false
+    private enum Outcome { case success, failure }
+    private var outcome: Outcome?
+    private var firstSignal: TimeInterval?
 
-    /// 只接收已配对设备的可连接广播。连续静默 75 秒才视为新一轮。
+    /// 设备没有按键序号。按广播间隔识别新一轮，连续广播只延长去重时间。
+    /// 成功后覆盖约一分钟的按键广播窗口，失败则在短暂静默后接受重试。
     mutating func observe(at now: TimeInterval, busy: Bool,
                           delay: @autoclosure () -> TimeInterval = Double.random(in: 1...4)) -> Bool {
-        if !busy, let lastSignal, now - lastSignal >= 75 {
-            self = AutomaticHistory()
+        if !busy, !inFlight, let lastSignal, let firstSignal {
+            let gap = now - lastSignal
+            switch outcome {
+            case .success where now - firstSignal >= 60 && gap >= 25,
+                 .failure where gap >= 10,
+                 nil where gap >= 75:
+                self = AutomaticHistory()
+            default: break
+            }
         }
+        if firstSignal == nil { firstSignal = now }
         lastSignal = now
-        guard !busy, !blocked, !inFlight else { return false }
+        guard !busy, outcome == nil, !inFlight else { return false }
         guard let eligibleAt else {
             self.eligibleAt = now + delay()
             return false
@@ -28,13 +39,16 @@ struct AutomaticHistory {
     }
 
     /// 只有自动连接遇到暂时性失败才允许重试，每次仍需等到新的可连接广播。
-    mutating func finish(_ event: String, at now: TimeInterval) {
+    /// 返回是否还会在收到后续广播时自动重试。
+    @discardableResult
+    mutating func finish(_ event: String, at now: TimeInterval) -> Bool {
         defer { inFlight = false }
         eligibleAt = nil
         if inFlight && attempts < 3 && ["error connect", "error disconnect", "error timeout", "error stalled"].contains(event) {
-            return
+            return true
         }
         lastSignal = now
-        blocked = true
+        outcome = event == "done" ? .success : .failure
+        return false
     }
 }

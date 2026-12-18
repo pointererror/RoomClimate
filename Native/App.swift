@@ -181,13 +181,16 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         case "battery":
             if let v = bytes?.first,v <= 100 { add("battery",Double(v)); save() }
         case "done","error":
-            automaticHistory.finish(event, at: ProcessInfo.processInfo.systemUptime)
             syncing = false
             sync = nil
             guard event == "done" else {
-                showResult("同步未完成，请稍后再按一下温湿度计按钮", seconds: 10)
+                let retry = automaticHistory.finish(event, at: ProcessInfo.processInfo.systemUptime)
+                showResult(retry ? "连接中断，再次收到广播时会自动重试" : "同步未完成，待设备退出连接模式 10 秒后再按按钮", seconds: 10)
                 return
             }
+            // 写入成功后才进入成功去重期，文件冲突和保存失败允许更快重试。
+            var saved = false
+            defer { automaticHistory.finish(saved ? "done" : "error save", at: ProcessInfo.processInfo.systemUptime) }
             var records = history
             for row in pending {
                 let ts = row[4..<8].reversed().reduce(0) { ($0 << 8) | Int($1) }
@@ -201,6 +204,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
                 }
                 let raw = try JSONEncoder().encode(records)
                 try raw.write(to:historyURL,options:.atomic)
+                saved = true
                 lastHistory = raw
                 showResult("已同步 \(pending.count) 条记录")
                 history = records

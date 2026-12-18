@@ -10,11 +10,17 @@ struct SignalTests {
         s.listeningSince = start
         precondition(s.signal(at:start).text == "等待读数")
         precondition(s.display("co2",at:start) == "—" && !s.staleCO2(at:start))
+        s.values["battery"] = Point(date:after(1),value:99)
+        precondition(s.signal(at:after(1)).text == "等待读数" && s.latest == nil)
+        precondition(s.timelineDates(from:start).contains(after(600)))
         s.values["co2"] = Point(date:start,value:913)
         s.values["temp"] = Point(date:start,value:25.6)
         for (age,label) in [(599,"正常"),(600,"数据延迟"),(1799,"数据延迟"),(1800,"暂未收到信号")] {
             precondition(s.signal(at:after(Double(age))).text == label)
         }
+        s.values["battery"] = Point(date:after(1801),value:95)
+        precondition(s.signal(at:after(1801)).text == "暂未收到信号" && s.latest == start)
+        precondition(s.battery == "95%")
         let dates = s.timelineDates(from:start)
         precondition([600,1800,3600].allSatisfy { dates.contains(after($0)) })
         precondition(!s.staleCO2(at:after(3599)) && s.staleCO2(at:after(3600)))

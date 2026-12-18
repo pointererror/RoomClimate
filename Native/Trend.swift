@@ -7,6 +7,7 @@ struct Trend {
         let value: Double
         let range: RangeSample?
         let slot: Int
+        let pointCount: Int
     }
 
     let points: [Point]
@@ -18,16 +19,18 @@ struct Trend {
     let estimated: Bool
     let start: Date
     let end: Date
+    let wholeDay: Bool
     let interval: TimeInterval
     var span: TimeInterval { end.timeIntervalSince(start) }
 
-    init(points: [Point], bands: [RangeSample], start: Date, end: Date) {
+    init(points: [Point], bands: [RangeSample], start: Date, end: Date, wholeDay: Bool = false) {
+        self.wholeDay = wholeDay
         self.start = start
         self.end = end
         let span = end.timeIntervalSince(start)
-        let interval: TimeInterval = span <= 3600 ? 60 : span <= 21600 ? 180 : span <= 86400 ? 600 : 3600
+        let interval: TimeInterval = span <= 3600 ? 60 : span <= 21600 ? 180 : (wholeDay || span <= 86400) ? 600 : 3600
         self.interval = interval
-        let points = points.filter { $0.date >= start && $0.date <= end }
+        let points = points.filter { $0.date >= start && (wholeDay ? $0.date < end : $0.date <= end) }
         let bands = bands.filter { $0.date < end && $0.date.addingTimeInterval(3600) > start }
         self.points = points
         self.bands = bands
@@ -41,7 +44,7 @@ struct Trend {
             let date = start.addingTimeInterval((Double(slot)+0.5)*interval)
             if let group = groups[slot] {
                 let value = group.reduce(0) { $0 + $1.value } / Double(group.count)
-                values.append(Sample(date:group.count == 1 ? group[0].date : date,value:value,range:nil,slot:slot))
+                values.append(Sample(date:group.count == 1 ? group[0].date : date,value:value,range:nil,slot:slot,pointCount:group.count))
                 continue
             }
             // 设备只保留小时极值，中点用于绘图，悬停仍显示原始范围。
@@ -54,7 +57,7 @@ struct Trend {
             }
             if let band = bands[bandIndex...].prefix(while: { $0.date < right }).max(by: { overlap($0) < overlap($1) }) {
                 let center = max(left,band.date).addingTimeInterval(overlap(band)/2)
-                values.append(Sample(date:center,value:(band.low+band.high)/2,range:band,slot:slot))
+                values.append(Sample(date:center,value:(band.low+band.high)/2,range:band,slot:slot,pointCount:0))
             }
         }
         samples = values
@@ -102,6 +105,23 @@ struct Trend {
 
     func sample(at fraction: Double) -> Sample? {
         let index = slot(at:fraction)
-        return samples.first { $0.slot == index }
+        guard let sample = samples.first(where:{ $0.slot == index }) else { return nil }
+        guard sample.range != nil else { return sample }
+        // 绘图按整格取覆盖最多的小时，悬停须按指针所在的真实小时查找。
+        let date = start.addingTimeInterval(min(max(0,fraction*span),max(0,span-0.001)))
+        guard let band = bands.last(where:{ $0.date <= date && date.timeIntervalSince($0.date) < 3600 }) else { return nil }
+        return Sample(date:date,value:(band.low+band.high)/2,range:band,slot:index,pointCount:0)
+    }
+
+    /// 单条显示采样时间，多条标明平均时段，设备小时范围保留原始起止时间。
+    func timeLabel(at fraction: Double) -> String? {
+        guard let sample = sample(at:fraction) else { return nil }
+        if sample.pointCount == 1 { return clock(sample.date,day:!wholeDay) }
+        let left = sample.range?.date ?? start.addingTimeInterval(Double(sample.slot)*interval)
+        let right = sample.range?.date.addingTimeInterval(3600) ?? min(end,left.addingTimeInterval(interval))
+        let endText = wholeDay && right == end ? "24:00" : clock(right,day:false)
+        let showDay = !wholeDay || !Calendar.current.isDate(left,inSameDayAs:start)
+        let suffix = sample.pointCount > 1 ? " · 平均" : ""
+        return clock(left,day:showDay) + " – " + endText + suffix
     }
 }

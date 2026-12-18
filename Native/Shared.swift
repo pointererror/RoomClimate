@@ -55,20 +55,20 @@ struct Snapshot: Codable {
     }
 
     // 仅使用解密后的有效读数判断设备信号。蓝牙关闭、未授权和手动停采优先。
-    private var lastSignal: Date? { values.values.map(\.date).max() }
+    // 电量广播独立更新，不延长环境读数的有效期。
     func signal(at now:Date) -> (text:String, color:Color) {
         guard status == "监听中" else { return (status,.gray) }
-        guard let date = lastSignal ?? listeningSince else { return ("等待读数",.gray) }
+        guard let date = latest ?? listeningSince else { return ("等待读数",.gray) }
         let age = now.timeIntervalSince(date)
         if age >= 1800 { return ("暂未收到信号",.gray) }
         if age >= 600 { return ("数据延迟",.orange) }
-        return lastSignal == nil ? ("等待读数",.gray) : ("正常",.green)
+        return latest == nil ? ("等待读数",.gray) : ("正常",.green)
     }
 
     // 即使没有后续广播也预先安排状态切换和读数过期时间。
     func timelineDates(from now:Date) -> [Date] {
         var dates = Set<Date>()
-        if status == "监听中", let date = lastSignal ?? listeningSince {
+        if status == "监听中", let date = latest ?? listeningSince {
             dates.insert(date.addingTimeInterval(600))
             dates.insert(date.addingTimeInterval(1800))
         }

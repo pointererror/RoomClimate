@@ -50,6 +50,28 @@ struct AutomaticHistoryTests {
         precondition(!signal(0) && signal(2))
         gate.finish("error timeout", at:14)
         precondition(!signal(15) && signal(17))
+
+        // 一轮广播持续约一分钟，下一次按键在第 90 秒到达。
+        gate = AutomaticHistory()
+        precondition(!signal(0) && signal(2))
+        precondition(!gate.finish("done", at:9))
+        for t in 10...59 { precondition(!signal(Double(t))) }
+        precondition(!signal(90) && signal(92))
+        gate.finish("done", at:100)
+        precondition(!signal(130) && !signal(134))
+        precondition(!signal(159) && signal(161))
+
+        // 第三次失败后不能在连续广播中反复连接，静默后重新允许最多三次。
+        gate = AutomaticHistory()
+        for i in 0..<3 {
+            let t = Double(i*15)
+            precondition(!signal(t) && signal(t+2))
+            precondition(gate.finish("error connect", at:t+10) == (i < 2))
+        }
+        precondition(!signal(52) && signal(54))
+        precondition(!gate.finish("error save", at:60))
+        for t in 61...99 { precondition(!signal(Double(t))) }
+        precondition(!signal(109) && signal(111))
         print("Automatic history checks passed")
     }
 }

@@ -5,10 +5,10 @@ private struct HistorySlice {
     let index: Int
     let trend: Trend
 
-    init(room: Room,index: Int,start: Date,end: Date) {
+    init(room: Room,index: Int,start: Date,end: Date,wholeDay: Bool) {
         self.index = index
         let key = metrics[index].0
-        trend = Trend(points:room.data.series[key] ?? [],bands:room.archive[key] ?? [],start:start,end:end)
+        trend = Trend(points:room.data.series[key] ?? [],bands:room.archive[key] ?? [],start:start,end:end,wholeDay:wholeDay)
     }
 
     func number(_ value: Double?) -> String {
@@ -16,9 +16,15 @@ private struct HistorySlice {
         return String(format:index == 1 ? "%.1f" : "%.0f",value)
     }
 
+    func rangeText(_ band: RangeSample) -> String {
+        let separator = band.low < 0 ? " 至 " : "–"
+        return (number(band.low) + separator + number(band.high))
+            .replacingOccurrences(of:"-",with:"−")
+    }
+
     func readout(_ fraction: Double) -> String {
         guard let sample = trend.sample(at:fraction) else { return "—" }
-        if let b = sample.range { return number(b.low) + "–" + number(b.high) }
+        if let b = sample.range { return rangeText(b) }
         return number(sample.value)
     }
 }
@@ -52,9 +58,10 @@ private struct Plot: View {
                     grid.addLine(to:CGPoint(x:36+w,y:y(value)))
                     ctx.stroke(grid,with:.color(.secondary.opacity(0.2)),style:StrokeStyle(lineWidth:0.7,dash:[3,4]))
                 }
-                for i in 0...2 {
+                for i in 0...2 where cursor == nil {
                     let date = trend.start.addingTimeInterval(Double(i)*trend.span/2)
-                    let label = trend.span > 86400 ? String(clock(date).split(separator:" ")[0]) : clock(date,day:false)
+                    let label = trend.wholeDay && i == 2 ? "24:00" :
+                        (trend.span > 86400 && !trend.wholeDay ? String(clock(date).split(separator:" ")[0]) : clock(date,day:false))
                     ctx.draw(Text(label).font(.system(size:10,design:.rounded)).foregroundColor(.secondary),at:CGPoint(x:x(date),y:size.height-7),anchor:i==0 ? .leading : i==1 ? .center : .trailing)
                 }
 
@@ -117,12 +124,51 @@ private struct Plot: View {
             .overlay {
                 if trend.samples.isEmpty { Text("此时段暂无记录").font(.callout).foregroundStyle(.secondary) }
             }
+            .overlay(alignment:.bottom) {
+                if let cursor, let label = trend.timeLabel(at:cursor) {
+                    Text(label)
+                        .font(.caption.weight(.medium)).foregroundStyle(ink)
+                        .padding(.horizontal,8).padding(.vertical,3)
+                        .background(ink.opacity(0.09),in:Capsule())
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case let .active(location) = phase { cursor = min(1,max(0,(location.x-36)/w)) }
                 else { cursor = nil }
             }
         }
+    }
+}
+
+private struct CO2RecordingInfo: View {
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("CO₂ 记录条件").font(.headline)
+            HStack {
+                Image(systemName:"thermometer.medium").foregroundStyle(.orange).frame(width:16)
+                Text("温度")
+                Spacer()
+                Text("10–40 °C").fontWeight(.medium)
+            }
+            HStack {
+                Image(systemName:"drop.fill").foregroundStyle(.blue).frame(width:16)
+                Text("相对湿度")
+                Spacer()
+                Text("20%–80%").fontWeight(.medium)
+            }
+            Divider()
+            Text("任一项超出范围时，设备仍可能显示实时读数，但不会保存 CO₂ 历史记录。")
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+        }
+        .font(.body)
+        .lineLimit(nil)
+        .minimumScaleFactor(1)
+        .frame(width:250,alignment:.leading)
+        .fixedSize(horizontal:false,vertical:true)
+        .padding(16)
     }
 }
 
@@ -144,9 +190,8 @@ private struct MetricCard: View {
                 if slice.index == 0 {
                     Button { info.toggle() } label: { Image(systemName:"info.circle") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .popover(isPresented:$info) {
-                            Text("温度超出 10–40°C 或相对湿度超出 20%–80% 时，设备上的 CO₂ 标识会闪烁。此时仍可能有读数，但设备不保存该时段的 CO₂ 记录。").frame(width:240).fixedSize(horizontal:false,vertical:true).padding()
-                        }
+                        .accessibilityLabel("CO₂ 记录条件")
+                        .popover(isPresented:$info) { CO2RecordingInfo() }
                 }
                 Spacer(minLength:2)
                 if let cursor {
@@ -181,37 +226,29 @@ private struct TrendCards: View {
     let slices: [HistorySlice]
     @ViewState private var cursor: CGFloat?
     var body: some View {
-        let trend = slices[0].trend
-        VStack(spacing:12) {
-            HStack(spacing:14) {
-                ForEach(displayOrder,id:\.self) { i in MetricCard(slice:slices[i],cursor:$cursor) }
-            }
-            if let cursor {
-                let date = trend.start.addingTimeInterval(Double(trend.slot(at:cursor))*trend.interval)
-                Text(clock(date) + " – " + clock(date.addingTimeInterval(trend.interval),day:false))
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            } else {
-                Text("移动指针，同时查看三项数值").font(.caption).foregroundStyle(.secondary)
-            }
+        HStack(spacing:14) {
+            ForEach(displayOrder,id:\.self) { i in MetricCard(slice:slices[i],cursor:$cursor) }
         }
     }
 }
 
 struct Panel: View {
     @ObservedObject var room:Room
+    @Environment(\.colorScheme) private var theme
     @ObservedObject private var updates = Updates.shared
-    @ViewState private var hours = 24
-    @ViewState private var offset = 0
+    @ViewState private var period = HistoryPeriod()
+    @ViewState private var calendarOpen = false
+    @ViewState private var dateHovered = false
     @ViewState private var details = false
     var body: some View {
         TimelineView(.periodic(from:.now,by:60)) { context in
             let signal: (text:String, color:Color) = updates.recovering
                 ? ("正在恢复后台采集…", .orange)
                 : room.data.signal(at:context.date)
-            let span = Double(hours)*3600
-            let end = context.date.addingTimeInterval(-Double(offset)*span)
-            let start = end.addingTimeInterval(-span)
-            let slices = (0..<3).map { HistorySlice(room:room,index:$0,start:start,end:end) }
+            let bounds = period.bounds(now:context.date)
+            let slices = (0..<3).map {
+                HistorySlice(room:room,index:$0,start:bounds.start,end:bounds.end,wholeDay:period.day != nil)
+            }
             VStack(alignment:.leading,spacing:16) {
                 HStack {
                     Label("室内环境",systemImage:"leaf.fill").font(.title2.bold())
@@ -251,20 +288,9 @@ struct Panel: View {
                         }.padding(.leading,24).frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }.padding(.vertical,17).foregroundStyle(.white).background(backdrop,in:RoundedRectangle(cornerRadius:18))
-                HStack {
-                    Text("历史趋势").font(.headline)
-                    Button { offset += 1 } label: { Image(systemName:"chevron.left") }.help("上一时段")
-                    Text(clock(start)+" – "+clock(end)).font(.caption).foregroundStyle(.secondary)
-                    Button { offset -= 1 } label: { Image(systemName:"chevron.right") }.disabled(offset == 0).help("下一时段")
-                    if offset > 0 { Button("最新") { offset = 0 } }
-                    Spacer()
-                    Picker("",selection:$hours) {
-                        ForEach([1,6,24,168],id:\.self) { n in Text(n==168 ? "7 天" : "\(n) 小时").tag(n) }
-                    }.labelsHidden().pickerStyle(.segmented).frame(width:248).onChange(of:hours) { offset = 0 }
-                    Button(details ? "图表" : "明细") { details.toggle() }
-                }
+                historyControls(now:context.date)
                 if details {
-                    Records(slices:slices).frame(height:342)
+                    Records(slices:slices).frame(height:316)
                 } else {
                     TrendCards(slices:slices)
                 }
@@ -274,6 +300,56 @@ struct Panel: View {
             if !updates.recovering { room.refreshService() }
         }
     }
+    private func historyControls(now: Date) -> some View {
+        HStack(spacing:10) {
+            Text("历史趋势").font(.headline)
+            HStack(spacing:2) {
+                dayArrow(-1,now:now)
+                Button { calendarOpen.toggle() } label: {
+                    Text(period.navigationTitle(now:now))
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal,8).frame(height:24)
+                        .background(Color.primary.opacity(dateHovered || calendarOpen ? 0.07 : 0),
+                                    in:RoundedRectangle(cornerRadius:6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("选择日期").accessibilityHint("打开日历")
+                .onHover { dateHovered = $0 }
+                .popover(isPresented:$calendarOpen,arrowEdge:.bottom) {
+                    HistoryCalendar(period:period,now:now,
+                        recorded:period.recordedDays(series:room.data.series,archive:room.archive)) { day in
+                        period.day = day
+                        calendarOpen = false
+                    }
+                }
+                dayArrow(1,now:now)
+            }
+            if period.day != nil {
+                Button("最新") { period.day = nil }
+                    .buttonStyle(.bordered)
+                    .tint(Color(red:0.04,green:0.64,blue:0.53))
+                    .foregroundStyle(theme == .dark ? Color.mint : Color(red:0.01,green:0.37,blue:0.31))
+                    .help("返回最新时段")
+            }
+            Spacer()
+            if period.day == nil {
+                Picker("时间范围",selection:$period.hours) {
+                    ForEach([1,6,24,168],id:\.self) { n in Text(n==168 ? "7 天" : "\(n) 小时").tag(n) }
+                }.labelsHidden().pickerStyle(.segmented).frame(width:248)
+            }
+            Button(details ? "图表" : "明细") { details.toggle() }
+        }
+    }
+
+    private func dayArrow(_ step: Int, now: Date) -> some View {
+        let next = period.adjacent(step,now:now)
+        let title = step < 0 ? "前一天" : "后一天"
+        return Button { if let next { period.day = next } } label: {
+            Image(systemName:step < 0 ? "chevron.left" : "chevron.right")
+                .frame(width:24,height:24).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(next == nil).help(title).accessibilityLabel(title)
+    }
+
 }
 
 private struct Records: View {
@@ -288,7 +364,7 @@ private struct Records: View {
         var samples = [Date:Row](), ranges = [Date:Row]()
         for s in slices {
             for b in s.trend.bands {
-                ranges[b.date,default:Row(date:b.date,measured:false)].values[s.index] = s.number(b.low)+" – "+s.number(b.high)
+                ranges[b.date,default:Row(date:b.date,measured:false)].values[s.index] = s.rangeText(b)
             }
             for p in s.trend.points {
                 let minute = Date(timeIntervalSince1970:floor(p.date.timeIntervalSince1970/60)*60)
