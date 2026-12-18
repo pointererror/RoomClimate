@@ -170,7 +170,9 @@ struct Panel: View {
                     Spacer()
                     Button { Updates.shared.check() } label: {
                         Image(systemName:"arrow.down.circle")
-                    }.help("检查更新").accessibilityLabel("检查更新")
+                            .frame(width:39,height:24)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("检查更新").accessibilityLabel("检查更新")
                     CollectionSwitch(room:room)
                     Button(room.syncing ? "取消同步" : "同步记录") {
                         room.dispatch(room.syncing ? .cancel : .sync)
