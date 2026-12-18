@@ -193,6 +193,8 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
 }
 
 final class ClimateDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) { Updates.shared.start() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // 只退出界面进程，独立采集服务由「采集」开关控制。
         true
@@ -206,5 +208,10 @@ struct ClimateApp: App {
         Window("室内环境",id:"main") {
             Panel(room:room)
         }.windowResizability(.contentSize)
+        .commands {
+            CommandGroup(after:.appInfo) {
+                Button("检查更新…") { Updates.shared.check() }
+            }
+        }
     }
 }
