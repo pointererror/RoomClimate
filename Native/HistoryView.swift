@@ -168,11 +168,6 @@ struct Panel: View {
                     Text(signal.text).font(.caption).foregroundStyle(.secondary)
                     if !room.data.battery.isEmpty { Text("电量 "+room.data.battery).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
-                    Button { Updates.shared.check() } label: {
-                        Image(systemName:"arrow.down.circle")
-                            .frame(width:39,height:24)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("检查更新").accessibilityLabel("检查更新")
                     CollectionSwitch(room:room)
                     Button(room.syncing ? "取消同步" : "同步记录") {
                         room.dispatch(room.syncing ? .cancel : .sync)

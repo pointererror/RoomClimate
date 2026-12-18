@@ -9,12 +9,8 @@ let metrics = [
     ("temp", "温度", "°C", "thermometer.medium", Color(red:1,green:0.75,blue:0.49)),
     ("humidity", "湿度", "%", "drop.fill", Color(red:0.49,green:0.83,blue:1))
 ]
-#if UPDATE_TEST
-let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RoomUpdateTest")
-#else
 let folder = URL(fileURLWithPath: String(cString: getpwuid(getuid()).pointee.pw_dir))
     .appendingPathComponent("Library/Application Support/local.room.climate")
-#endif
 let snapshotURL = folder.appendingPathComponent("snapshot.json")
 func clock(_ date: Date, day: Bool = true) -> String {
     let parts = Calendar.current.dateComponents([.month,.day,.hour,.minute], from:date)
