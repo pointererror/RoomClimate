@@ -12,6 +12,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
     private var pair = Data()
     private var manager: CBCentralManager?
     private var sync: HistorySync?
+    private var automaticHistory = AutomaticHistory()
     private var pending = [Data]()
     private let widgetRefresh = WidgetRefresh {
         WidgetCenter.shared.reloadTimelines(ofKind:widgetKind)
@@ -24,7 +25,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
     let channel = Channel()
     @Published var serviceStatus = SMAppService.Status.notRegistered
     @Published var ready = false
-    @Published var busy = false
+    private var noticeTimer: Timer?
     @Published var serviceError = ""
     private var lastHistory: Data?
 
@@ -57,7 +58,6 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         data.status = CBCentralManager.authorization == .notDetermined ? "等待蓝牙授权" : "蓝牙准备中"
         save(notifyWidget:false)
         syncing = false
-        busy = false
         message = ""
         loadHistory()
         beacon = Beacon(pair:pair)
@@ -88,7 +88,13 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
     }
     func centralManager(_ central:CBCentralManager,didDiscover peripheral:CBPeripheral,advertisementData info:[String:Any],rssi:NSNumber) {
         guard manager === central,channel.ownsLock,let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID:Data],
-              let frame = fields[CBUUID(string:"FE95")],let events = beacon?.read(frame),!events.isEmpty else { return }
+              let frame = fields[CBUUID(string:"FE95")] else { return }
+        // 按键广播可能没有实测值，必须在实时数据解密和去重前判断。
+        if HistorySync.matches(info, address: pair.prefix(6)),
+           automaticHistory.observe(at: ProcessInfo.processInfo.systemUptime, busy: syncing) {
+            startSync()
+        }
+        guard let events = beacon?.read(frame),!events.isEmpty else { return }
         for event in events {
             let parts = event.split(separator:" ")
             if parts.count == 2,let value = Double(parts[1]) { add(String(parts[0]),value) }
@@ -104,17 +110,30 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         series.append(point)
         data.series[key] = series
     }
-    func startSync() {
+    private func startSync() {
         guard !syncing,!pair.isEmpty else { return }
+        noticeTimer?.invalidate()
         pending = []
         syncing = true
-        message = "请在 60 秒内按一下温湿度计上的按钮"
+        message = "正在同步…"
         let task = HistorySync()
         sync = task
         task.report = { [weak self] in self?.receive($0) }
-        task.start(pair)
+        report()
+        task.start(pair, timeout: 12)
     }
-    func cancel() { sync?.cancel() }
+
+    /// 由采集进程清除提示，避免重新打开窗口时重复显示上次同步结果。
+    private func showResult(_ text: String, seconds: TimeInterval = 5) {
+        noticeTimer?.invalidate()
+        message = text
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self, !self.syncing, self.message == text else { return }
+            self.message = ""
+            self.report()
+        }
+    }
+
     // 设备历史帧按高值、低值排列。CO₂ 为双零时保留温湿度，跳过缺失的 CO₂。
     private func hourlyRanges(_ rows:[String:Data]) -> [String:[RangeSample]] {
         var result = [String:[RangeSample]]()
@@ -146,11 +165,11 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         let parts = event.split(separator:" ")
         let bytes = parts.count > 1 ? Data(base64Encoded:String(parts[1])) : nil
         switch parts.first {
-        case "connecting": message = "正在连接温湿度计…"
+        case "connecting": message = "正在同步 · 连接温湿度计…"
         case "record":
             guard let bytes,bytes.count == 18 else { sync?.cancel(); return }
             pending.append(bytes)
-            message = "已读取 \(pending.count) 条记录"
+            message = "正在同步 · 已读取 \(pending.count) 条"
         case "live":
             if let d = bytes,d.count == 7 {
                 let t = Double(Int16(bitPattern:UInt16(d[0]) | UInt16(d[1]) << 8))/100
@@ -162,10 +181,11 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         case "battery":
             if let v = bytes?.first,v <= 100 { add("battery",Double(v)); save() }
         case "done","error":
+            automaticHistory.finish(event, at: ProcessInfo.processInfo.systemUptime)
             syncing = false
             sync = nil
             guard event == "done" else {
-                message = event == "error cancel" ? "已取消同步" : "同步未完成，请检查蓝牙并重试"
+                showResult("同步未完成，请稍后再按一下温湿度计按钮", seconds: 10)
                 return
             }
             var records = history
@@ -175,18 +195,18 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
             }
             do {
                 if FileManager.default.fileExists(atPath:historyURL.path),try Data(contentsOf:historyURL) != lastHistory {
-                    message = "历史文件已变化，请重新同步"
+                    showResult("历史文件已变化，请稍后再按一下温湿度计按钮", seconds: 10)
                     loadHistory()
                     return
                 }
                 let raw = try JSONEncoder().encode(records)
                 try raw.write(to:historyURL,options:.atomic)
                 lastHistory = raw
-                message = "读取 \(pending.count) 条，新增 \(records.count-history.count) 条小时记录"
+                showResult("已同步 \(pending.count) 条记录")
                 history = records
                 refreshRanges()
                 save()
-            } catch { message = "历史记录保存失败" }
+            } catch { showResult("历史记录保存失败，请检查磁盘空间后再按温湿度计按钮", seconds: 10) }
         default: break
         }
     }

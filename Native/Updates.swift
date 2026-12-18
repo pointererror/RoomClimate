@@ -23,6 +23,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
             defaults.set(build,forKey:buildKey)
         }
         restore()
+        WidgetRecovery.refreshAfterUpgrade()
         controller.startUpdater()
         // 只探测可安装的更新，启动时不主动弹出升级窗口。
         controller.updater.checkForUpdateInformation()

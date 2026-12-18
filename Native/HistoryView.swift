@@ -3,27 +3,12 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 
 private struct HistorySlice {
     let index: Int
-    let start: Date
-    let end: Date
-    let points: [Point]
-    let bands: [RangeSample]
-    let low: Double?
-    let high: Double?
-    var span: Double { end.timeIntervalSince(start) }
-    var key: String { metrics[index].0 }
-    var unit: String { metrics[index].2 }
+    let trend: Trend
 
     init(room: Room,index: Int,start: Date,end: Date) {
         self.index = index
-        self.start = start
-        self.end = end
         let key = metrics[index].0
-        points = (room.data.series[key] ?? []).filter { $0.date >= start && $0.date <= end }
-        // 小时极值覆盖整个小时，鼠标落在区间内时显示对应的原始记录。
-        bands = (room.archive[key] ?? []).filter { $0.date < end && $0.date.addingTimeInterval(3600) > start }
-        let values = points.map(\.value) + bands.flatMap { [$0.low,$0.high] }
-        low = values.min()
-        high = values.max()
+        trend = Trend(points:room.data.series[key] ?? [],bands:room.archive[key] ?? [],start:start,end:end)
     }
 
     func number(_ value: Double?) -> String {
@@ -31,73 +16,106 @@ private struct HistorySlice {
         return String(format:index == 1 ? "%.1f" : "%.0f",value)
     }
 
-    func readout(_ date: Date,tolerance:Double) -> (Date,String,String) {
-        let nearby = points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-        if let p = nearby, abs(p.date.timeIntervalSince(date)) <= tolerance {
-            return (p.date,clock(p.date)+"  ·  实测",number(p.value)+" "+unit)
-        }
-        if let b = bands.last(where: { $0.date <= date && date.timeIntervalSince($0.date) < 3600 }) {
-            return (date,clock(b.date)+"  ·  小时范围",number(b.low)+" – "+number(b.high)+" "+unit)
-        }
-        return (date,clock(date),"暂无记录")
+    func readout(_ fraction: Double) -> String {
+        guard let sample = trend.sample(at:fraction) else { return "—" }
+        if let b = sample.range { return number(b.low) + "–" + number(b.high) }
+        return number(sample.value)
     }
 }
 
 private struct Plot: View {
     let slice: HistorySlice
     let ink: Color
-    @ViewState private var cursor: CGFloat?
+    @Binding var cursor: CGFloat?
+    private var trend: Trend { slice.trend }
+
     var body: some View {
         GeometryReader { geo in
-            let w = max(geo.size.width - 42,1)
-            let h = geo.size.height - 32
-            let hit = cursor.map { slice.readout(slice.start.addingTimeInterval($0 * slice.span),tolerance:min(600,slice.span*6/w)) }
+            let w = max(geo.size.width - 44,1)
+            let h = geo.size.height - 36
             Canvas { ctx,size in
-                guard let low = slice.low,let high = slice.high else { return }
-                let tick:Double = slice.index == 1 ? 0.1 : 1
+                guard let low = trend.low,let high = trend.high else { return }
+                let tick: Double = slice.index == 1 ? 0.1 : 1
                 let step = max(1,ceil((high-low)/(4*tick))) * tick
                 let bottom = low - floor((4*step-high+low)/(2*tick))*tick
-                func x(_ date:Date) -> CGFloat { 36 + w * date.timeIntervalSince(slice.start)/slice.span }
-                func y(_ v:Double) -> CGFloat { 8 + h * (1-(v-bottom)/(4*step)) }
+                func x(_ date: Date) -> CGFloat { 36 + w * date.timeIntervalSince(trend.start)/trend.span }
+                func y(_ v: Double) -> CGFloat { 9 + h * (1-(v-bottom)/(4*step)) }
+                func position(_ sample: Point) -> CGPoint {
+                    CGPoint(x:x(sample.date),y:y(sample.value))
+                }
                 for i in 0...4 {
                     let value = bottom + Double(i)*step
-                    let label = Text(slice.number(value)).font(.system(size:10)).foregroundColor(.secondary)
-                    ctx.draw(label,at:CGPoint(x:30,y:y(value)),anchor:.trailing)
-                    ctx.fill(Path(CGRect(x:36,y:y(value),width:w,height:0.6)),with:.color(.secondary.opacity(0.24)))
+                    let label = Text(slice.number(value)).font(.system(size:10,design:.rounded)).foregroundColor(.secondary)
+                    ctx.draw(label,at:CGPoint(x:29,y:y(value)),anchor:.trailing)
+                    var grid = Path()
+                    grid.move(to:CGPoint(x:36,y:y(value)))
+                    grid.addLine(to:CGPoint(x:36+w,y:y(value)))
+                    ctx.stroke(grid,with:.color(.secondary.opacity(0.2)),style:StrokeStyle(lineWidth:0.7,dash:[3,4]))
                 }
                 for i in 0...2 {
-                    let date = slice.start.addingTimeInterval(Double(i)*slice.span/2)
-                    let label = slice.span > 86400 ? String(clock(date).split(separator:" ")[0]) : clock(date,day:false)
-                    ctx.draw(Text(label).font(.system(size:10)).foregroundColor(.secondary),at:CGPoint(x:x(date),y:size.height-7),anchor:i==0 ? .leading : i==1 ? .center : .trailing)
+                    let date = trend.start.addingTimeInterval(Double(i)*trend.span/2)
+                    let label = trend.span > 86400 ? String(clock(date).split(separator:" ")[0]) : clock(date,day:false)
+                    ctx.draw(Text(label).font(.system(size:10,design:.rounded)).foregroundColor(.secondary),at:CGPoint(x:x(date),y:size.height-7),anchor:i==0 ? .leading : i==1 ? .center : .trailing)
                 }
-                for b in slice.bands {
-                    let left = max(36,x(b.date)), right = min(36+w,x(b.date.addingTimeInterval(3600)))
-                    let rect = CGRect(x:left,y:y(b.high)-1,width:max(0,right-left),height:y(b.low)-y(b.high)+2)
-                    ctx.fill(Path(rect),with:.color(ink.opacity(0.28)))
+
+                // 各段独立填充，曲线控制点限制在相邻值之间，避免穿过缺失时段或制造新极值。
+                let selected = cursor.flatMap { trend.sample(at:$0) }
+                var marker: CGPoint?
+                for segment in trend.segments {
+                    let dots = segment.map(position)
+                    guard let first = dots.first, let last = dots.last else { continue }
+                    let target = cursor.map { 36+w*$0 } ?? last.x
+                    if cursor == nil { marker = last }
+                    if let selected, selected.date >= segment[0].date, selected.date <= segment[segment.count-1].date {
+                        marker = CGPoint(x:min(last.x,max(first.x,target)),y:y(selected.value))
+                    }
+                    if dots.count == 1 {
+                        ctx.fill(Path(ellipseIn:CGRect(x:first.x-2,y:first.y-2,width:4,height:4)),with:.color(ink))
+                        continue
+                    }
+                    var line = Path()
+                    line.move(to:first)
+                    func slope(_ i: Int) -> CGFloat {
+                        let a = dots[i], b = dots[i+1]
+                        return (b.y-a.y)/max(0.001,b.x-a.x)
+                    }
+                    func tangent(_ i: Int) -> CGFloat {
+                        if i == 0 { return slope(0) }
+                        if i == dots.count-1 { return slope(i-1) }
+                        let a = slope(i-1), b = slope(i)
+                        return a*b > 0 ? 2*a*b/(a+b) : 0
+                    }
+                    for i in 1..<dots.count {
+                        let a = dots[i-1], b = dots[i]
+                        let dx = (b.x-a.x)/3
+                        let c = CGPoint(x:a.x+dx,y:a.y+dx*tangent(i-1))
+                        let d = CGPoint(x:b.x-dx,y:b.y-dx*tangent(i))
+                        line.addCurve(to:b,control1:c,control2:d)
+                        if selected != nil, target >= a.x, target <= b.x, b.x > a.x {
+                            let t = (target-a.x)/(b.x-a.x), u = 1-t
+                            let v = u*u*u*a.y + 3*u*u*t*c.y + 3*u*t*t*d.y + t*t*t*b.y
+                            marker = CGPoint(x:target,y:v)
+                        }
+                    }
+                    var fill = line
+                    fill.addLine(to:CGPoint(x:last.x,y:9+h))
+                    fill.addLine(to:CGPoint(x:first.x,y:9+h))
+                    fill.closeSubpath()
+                    ctx.fill(fill,with:.linearGradient(Gradient(colors:[ink.opacity(0.24),ink.opacity(0.015)]),
+                        startPoint:CGPoint(x:0,y:9),endPoint:CGPoint(x:0,y:h+9)))
+                    ctx.stroke(line,with:.color(ink),style:StrokeStyle(lineWidth:2.1,lineCap:.round,lineJoin:.round))
                 }
-                var line = Path()
-                var prior = Date.distantPast
-                for p in slice.points {
-                    let spot = CGPoint(x:x(p.date),y:y(p.value))
-                    if p.date.timeIntervalSince(prior) > 3600 { line.move(to:spot) } else { line.addLine(to:spot) }
-                    prior = p.date
-                    let r:CGFloat = slice.points.count > 120 ? 1 : 2.5
-                    ctx.fill(Path(ellipseIn:CGRect(x:spot.x-r,y:spot.y-r,width:2*r,height:2*r)),with:.color(ink))
+                if let cursor {
+                    ctx.fill(Path(CGRect(x:36+w*cursor,y:5,width:1,height:h+8)),with:.color(ink.opacity(0.52)))
                 }
-                ctx.stroke(line,with:.color(ink),lineWidth:1.6)
-                if let hit {
-                    ctx.fill(Path(CGRect(x:x(hit.0),y:6,width:1,height:h+5)),with:.color(ink))
+                if let point = marker {
+                    for (radius,color) in [(8.0,ink.opacity(0.16)),(4.8,Color(nsColor:.controlBackgroundColor)),(3.3,ink)] {
+                        ctx.fill(Path(ellipseIn:CGRect(x:point.x-radius,y:point.y-radius,width:2*radius,height:2*radius)),with:.color(color))
+                    }
                 }
             }
             .overlay {
-                if slice.low == nil { Text("此时段暂无记录").foregroundStyle(.secondary) }
-                else if let hit,let cursor {
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(hit.1).font(.caption)
-                        Text(hit.2).font(.headline)
-                    }.foregroundStyle(.white).padding(9).background(.black.opacity(0.82),in:RoundedRectangle(cornerRadius:9))
-                        .position(x:min(geo.size.width-79,max(79,36+w*cursor)),y:15)
-                }
+                if trend.samples.isEmpty { Text("此时段暂无记录").font(.callout).foregroundStyle(.secondary) }
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -110,42 +128,72 @@ private struct Plot: View {
 
 private struct MetricCard: View {
     let slice: HistorySlice
+    @Binding var cursor: CGFloat?
     @ViewState private var info = false
     @Environment(\.colorScheme) private var theme
+
     var body: some View {
         let metric = metrics[slice.index]
-        let ink = theme == .dark ? metric.4 : [Color(red:0.01,green:0.48,blue:0.4),Color(red:0.78,green:0.36,blue:0.05),Color(red:0.11,green:0.46,blue:0.76)][slice.index]
-        VStack(alignment:.leading,spacing:12) {
-            HStack(spacing:6) {
-                Image(systemName:metric.3).foregroundStyle(ink)
+        let trend = slice.trend
+        let ink = theme == .dark ? metric.4 : [Color(red:0.01,green:0.52,blue:0.42),Color(red:0.9,green:0.42,blue:0.09),Color(red:0.1,green:0.48,blue:0.89)][slice.index]
+        let shape = RoundedRectangle(cornerRadius:18,style:.continuous)
+        VStack(alignment:.leading,spacing:14) {
+            HStack(spacing:5) {
+                Image(systemName:metric.3).foregroundStyle(ink).frame(width:27,height:27).background(ink.opacity(0.11),in:Circle())
                 Text(metric.1).font(.headline)
                 if slice.index == 0 {
                     Button { info.toggle() } label: { Image(systemName:"info.circle") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .popover(isPresented:$info) {
-                            Text("温度超出 10–40°C 或相对湿度超出 20%–80% 时，设备上的 CO₂ 标识会闪烁。此时仍可能有实测读数，但设备不保存该时段的 CO₂ 记录。").frame(width:240).fixedSize(horizontal:false,vertical:true).padding()
+                            Text("温度超出 10–40°C 或相对湿度超出 20%–80% 时，设备上的 CO₂ 标识会闪烁。此时仍可能有读数，但设备不保存该时段的 CO₂ 记录。").frame(width:240).fixedSize(horizontal:false,vertical:true).padding()
                         }
                 }
-                Spacer()
+                Spacer(minLength:2)
+                if let cursor {
+                    Text(slice.readout(cursor)).font(.system(size:16,weight:.semibold,design:.rounded)).foregroundStyle(ink)
+                }
                 Text(metric.2).font(.caption).foregroundStyle(.secondary)
-            }
-            Plot(slice:slice,ink:ink).frame(height:154)
-            Divider()
-            HStack {
-                let avg = slice.points.isEmpty ? "—" : String(format:"%.1f",slice.points.map(\.value).reduce(0,+)/Double(slice.points.count))
-                stat("最低",slice.number(slice.low))
-                Divider().frame(height:25)
-                stat("最高",slice.number(slice.high))
-                Divider().frame(height:25)
-                stat("实测平均",avg)
-            }
-        }.padding(16).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:17))
+            }.lineLimit(1).minimumScaleFactor(0.72)
+            Plot(slice:slice,ink:ink,cursor:$cursor).frame(height:180)
+            HStack(spacing:0) {
+                stat("最低",slice.number(trend.low))
+                Divider().frame(height:23)
+                stat("最高",slice.number(trend.high))
+                Divider().frame(height:23)
+                stat("平均",trend.average.map { (trend.estimated ? "≈" : "") + String(format:"%.1f",$0) } ?? "—")
+                    .help("各时间段等权平均。缺少具体读数时使用小时最低和最高值的中间值，≈ 表示含估算。")
+            }.padding(.vertical,9).background(ink.opacity(0.055),in:RoundedRectangle(cornerRadius:11))
+        }.padding(15)
+            .background(Color(nsColor:.controlBackgroundColor),in:shape)
+            .overlay(shape.strokeBorder(.primary.opacity(0.055)))
+            .shadow(color:.black.opacity(0.035),radius:5,y:2)
     }
+
     private func stat(_ name:String,_ value:String) -> some View {
         VStack(spacing:3) {
             Text(name).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size:16,weight:.semibold,design:.rounded))
+            Text(value).font(.system(size:16,weight:.semibold,design:.rounded)).lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth:.infinity)
+    }
+}
+
+private struct TrendCards: View {
+    let slices: [HistorySlice]
+    @ViewState private var cursor: CGFloat?
+    var body: some View {
+        let trend = slices[0].trend
+        VStack(spacing:12) {
+            HStack(spacing:14) {
+                ForEach(displayOrder,id:\.self) { i in MetricCard(slice:slices[i],cursor:$cursor) }
+            }
+            if let cursor {
+                let date = trend.start.addingTimeInterval(Double(trend.slot(at:cursor))*trend.interval)
+                Text(clock(date) + " – " + clock(date.addingTimeInterval(trend.interval),day:false))
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            } else {
+                Text("移动指针，同时查看三项数值").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -178,10 +226,15 @@ struct Panel: View {
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).help("有新版本，点击查看").accessibilityLabel("查看更新")
                     }
+                    if !room.serviceError.isEmpty {
+                        Text(room.serviceError).font(.caption).foregroundStyle(.orange)
+                    } else if !room.message.isEmpty {
+                        HStack(spacing:5) {
+                            if room.syncing { ProgressView().controlSize(.small) }
+                            Text(room.message).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     CollectionSwitch(room:room)
-                    Button(room.syncing ? "取消同步" : "同步记录") {
-                        room.dispatch(room.syncing ? .cancel : .sync)
-                    }.buttonStyle(.borderedProminent).disabled(!room.ready || room.busy || (!room.syncing && room.data.status != "监听中"))
                 }
                 HStack(spacing:0) {
                     ForEach(displayOrder,id:\.self) { i in
@@ -211,25 +264,10 @@ struct Panel: View {
                     Button(details ? "图表" : "明细") { details.toggle() }
                 }
                 if details {
-                    Records(slices:slices).frame(height:282)
+                    Records(slices:slices).frame(height:342)
                 } else {
-                    HStack(spacing:12) {
-                        ForEach(displayOrder,id:\.self) { i in MetricCard(slice:slices[i]) }
-                    }
+                    TrendCards(slices:slices)
                 }
-                HStack {
-                    if !room.serviceError.isEmpty { Text(room.serviceError).foregroundStyle(.orange) }
-                    else if !room.message.isEmpty { Text(room.message) }
-                    else if details { Text("设备按小时记录最低值和最高值。空白表示该项没有读数。") }
-                    else {
-                        Image(systemName:"point.topleft.down.to.point.bottomright.curvepath.fill")
-                        Text("实测值").padding(.trailing,10)
-                        Image(systemName:"rectangle.fill").opacity(0.5)
-                        Text("设备每小时范围")
-                        Spacer()
-                        Text("移到图上查看数值，或点「明细」逐条查看")
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
             }.padding(22).monospacedDigit()
         }.frame(minWidth:860,idealWidth:940,maxWidth:1400)
         .onChange(of:updates.recovering) {
@@ -249,10 +287,10 @@ private struct Records: View {
     private var rows: [Row] {
         var samples = [Date:Row](), ranges = [Date:Row]()
         for s in slices {
-            for b in s.bands {
+            for b in s.trend.bands {
                 ranges[b.date,default:Row(date:b.date,measured:false)].values[s.index] = s.number(b.low)+" – "+s.number(b.high)
             }
-            for p in s.points {
+            for p in s.trend.points {
                 let minute = Date(timeIntervalSince1970:floor(p.date.timeIntervalSince1970/60)*60)
                 samples[minute,default:Row(date:minute,measured:true)].values[s.index] = s.number(p.value)
             }
@@ -261,8 +299,9 @@ private struct Records: View {
     }
     var body: some View {
         Table(rows) {
-            TableColumn("时间") { row in Text(clock(row.date)) }
-            TableColumn("来源") { row in Text(row.measured ? "实测" : "小时最低 – 最高").foregroundStyle(.secondary) }
+            TableColumn("时间") { row in
+                Text(row.measured ? clock(row.date) : clock(row.date)+" – "+clock(row.date.addingTimeInterval(3600),day:false))
+            }.width(min:145,ideal:170)
             TableColumn("温度 · °C") { row in Text(row.values[1]) }
             TableColumn("相对湿度 · %") { row in Text(row.values[2]) }
             TableColumn("二氧化碳 · ppm") { row in Text(row.values[0]) }

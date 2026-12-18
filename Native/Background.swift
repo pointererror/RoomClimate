@@ -17,38 +17,23 @@ enum EntryPoint {
     }
 }
 
-enum Action: String, Codable { case sync, cancel }
-struct Request: Codable {
-    var id = UUID()
-    var session: UUID
-    var action: Action
-    var date = Date()
-}
 struct CollectorState: Codable {
     var pid: Int32?
-    var session: UUID
-    var acknowledged: UUID?
     var syncing: Bool
     var message: String
 }
 
-// 所有读写在当前用户的私有目录中完成。会话编号防止服务重启后重放同步请求。
+// 所有读写在当前用户的私有目录中完成，后台单向发布状态，窗口按需读取。
 final class Channel {
     static let agent = SMAppService.agent(plistName:(Bundle.main.bundleIdentifier ?? "local.room.climate") + ".collector.plist")
     private let lockURL = folder.appendingPathComponent("collector.lock")
     private let stateURL = folder.appendingPathComponent("collector.json")
-    private let requestURL = folder.appendingPathComponent("request.json")
     private var fd: Int32 = -1
     private var source: DispatchSourceFileSystemObject?
-    private var session = UUID()
-    private var acknowledged: UUID?
     private var lastState: Data?
-    private var outstanding: Request?
     var ownsLock: Bool { fd >= 0 }
-    var waiting: Bool { outstanding != nil }
 
     func startObserving(_ handler: @escaping () -> Void) throws {
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let handle = open(folder.path,O_EVTONLY)
         guard handle >= 0 else { throw CocoaError(.fileReadUnknown) }
         let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor:handle,eventMask:.write,queue:.main)
@@ -63,14 +48,11 @@ final class Channel {
         guard handle >= 0 else { return false }
         guard flock(handle,LOCK_EX | LOCK_NB) == 0 else { close(handle); return false }
         fd = handle
-        session = UUID()
-        acknowledged = nil
         lastState = nil
         return true
     }
     func release() {
         if ownsLock { close(fd); fd = -1 }
-        outstanding = nil
     }
     func occupied() -> Bool {
         if ownsLock { return true }
@@ -80,7 +62,7 @@ final class Channel {
         return flock(handle,LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK
     }
     func publish(syncing:Bool,message:String) throws {
-        let state = CollectorState(pid:getpid(),session:session,acknowledged:acknowledged,syncing:syncing,message:message)
+        let state = CollectorState(pid:getpid(),syncing:syncing,message:message)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let bytes = try encoder.encode(state)
@@ -91,33 +73,11 @@ final class Channel {
     func state() -> CollectorState? {
         guard let bytes = try? Data(contentsOf:stateURL),
               let state = try? JSONDecoder().decode(CollectorState.self,from:bytes) else { return nil }
-        if let request = outstanding,request.id == state.acknowledged || request.session != state.session {
-            outstanding = nil
-        }
         return state
     }
     func hasLiveReport() -> Bool {
         guard let pid = state()?.pid, pid > 0 else { return false }
         return kill(pid, 0) == 0
-    }
-    func send(_ action:Action) throws {
-        guard let state = state(), occupied(), !waiting else { throw CocoaError(.fileWriteUnknown) }
-        let request = Request(session:state.session,action:action)
-        try JSONEncoder().encode(request).write(to:requestURL,options:.atomic)
-        outstanding = request
-    }
-    func timedOut() -> Bool {
-        guard let request = outstanding,request.date.timeIntervalSinceNow < -8 else { return false }
-        outstanding = nil
-        return true
-    }
-    func receive() -> Action? {
-        guard ownsLock,let bytes = try? Data(contentsOf:requestURL),
-              let request = try? JSONDecoder().decode(Request.self,from:bytes),
-              request.session == session,request.id != acknowledged,
-              abs(request.date.timeIntervalSinceNow) <= 8 else { return nil }
-        acknowledged = request.id
-        return request.action
     }
     deinit { source?.cancel(); release() }
 }
@@ -125,7 +85,12 @@ final class Channel {
 extension Room {
     func begin() {
         do {
-            try channel.startObserving { [weak self] in self?.changed() }
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            if !worker {
+                try channel.startObserving { [weak self] in
+                    if self?.serviceStatus == .enabled { self?.follow() }
+                }
+            }
         } catch { message = "无法访问本机采集目录"; return }
         if worker {
             guard claim() else { exit(1) }
@@ -134,13 +99,6 @@ extension Room {
             Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in self?.refreshService() }
         }
     }
-    func changed() {
-        if worker {
-            guard let action = channel.receive() else { return }
-            perform(action)
-            report()
-        } else if serviceStatus == .enabled { follow() }
-    }
     func follow() {
         guard channel.occupied(),let state = channel.state() else {
             ready = false
@@ -148,7 +106,6 @@ extension Room {
             return
         }
         ready = true
-        busy = channel.waiting
         syncing = state.syncing
         message = state.message
         data = Snapshot.read()
@@ -163,15 +120,13 @@ extension Room {
         let status = Channel.agent.status
         if serviceStatus != status { serviceStatus = status }
         if status == .enabled {
-            if !ready || !channel.occupied() || channel.waiting { follow() }
-            if channel.timedOut() { busy = false; message = "后台服务没有响应，请重试" }
+            if !ready || !channel.occupied() { follow() }
             return
         }
         // 系统异步结束服务。等采集进程释放文件锁后才写入停止状态，保留最后一次读数。
         let label = status == .requiresApproval ? "等待系统批准" : "已停止"
         guard ready || data.status != label else { return }
         ready = false
-        busy = false
         syncing = false
         message = ""
         guard channel.acquire() else { data.status = "正在停止"; return }
@@ -182,7 +137,7 @@ extension Room {
     }
 
     func setBackground(_ enabled:Bool) {
-        guard !worker,!busy else { return }
+        guard !worker else { return }
         serviceError = ""
         do {
             if enabled { try Channel.agent.register() }
@@ -193,19 +148,7 @@ extension Room {
         }
         refreshService()
     }
-    func dispatch(_ action:Action) {
-        guard ready,!busy,!worker else { return }
-        do {
-            try channel.send(action)
-            busy = true
-        } catch { message = "无法连接后台采集，请稍后重试" }
-    }
-    func perform(_ action:Action) {
-        switch action {
-        case .sync: startSync()
-        case .cancel: cancel()
-        }
-    }
+
 }
 
 struct CollectionSwitch: View {
@@ -221,7 +164,7 @@ struct CollectionSwitch: View {
                 updates.cancelRecovery()
                 room.setBackground(enabled)
             }
-        )).toggleStyle(.switch).disabled(room.busy)
-          .help("开启后登录时自动采集，退出应用也会继续。关闭后停止蓝牙监听和同步，保留历史。")
+        )).toggleStyle(.switch)
+          .help("开启后持续采集，短按温湿度计按钮即可同步历史。关闭后停止采集，保留历史。")
     }
 }

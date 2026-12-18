@@ -37,9 +37,9 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     #if NATIVE
     var report: (String) -> Void = { _ in }
     private func emit(_ event: String) { report(event) }
-    func start(_ pair: Data) {
+    func start(_ pair: Data, timeout: TimeInterval) {
         address = pair.prefix(6)
-        arm(60, "timeout")
+        arm(timeout, "timeout")
         _ = central
     }
     func cancel() { finish("cancel") }
@@ -86,15 +86,17 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
+    /// 监听与连接阶段共用相同的型号、地址及可连接标记检查。
+    static func matches(_ info: [String: Any], address: Data) -> Bool {
+        guard (info[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true,
+              let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
+              let frame = fields[CBUUID(string: "FE95")], frame.count >= 11 else { return false }
+        return frame[2] == 0xb9 && frame[3] == 0x9a && frame[0] & 16 != 0 && frame[5..<11] == address
+    }
+
     func centralManager(_ manager: CBCentralManager, didDiscover p: CBPeripheral,
                         advertisementData info: [String: Any], rssi: NSNumber) {
-        // 只接入已配对设备的可连接广播，避免误连同型号设备。
-        guard !finished, target == nil,
-              (info[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true,
-              let fields = info[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data],
-              let frame = fields[CBUUID(string: "FE95")], frame.count >= 11,
-              frame[2] == 0xb9, frame[3] == 0x9a, frame[0] & 16 != 0,
-              frame[5..<11] == address else { return }
+        guard !finished, target == nil, Self.matches(info, address: address) else { return }
         target = p
         manager.stopScan()
         emit("connecting")
@@ -103,6 +105,7 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func centralManager(_ manager: CBCentralManager, didConnect p: CBPeripheral) {
+        guard !finished else { manager.cancelPeripheralConnection(p); return }
         p.delegate = self
         p.discoverServices([service])
     }
@@ -116,11 +119,13 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard !finished else { return }
         guard let s = p.services?.first(where: { $0.uuid == service }) else { finish("unsupported"); return }
         p.discoverCharacteristics([count, cursor, stream, live, battery], for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        guard !finished else { return }
         for c in s.characteristics ?? [] { channels[c.uuid] = c }
         guard let index = channels[count], channels[cursor]?.properties.contains(.write) == true,
               channels[stream]?.properties.contains(.notify) == true else { finish("unsupported"); return }
@@ -155,17 +160,20 @@ final class HistorySync: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             if index < next { return }
             guard index == next else { finish("gap"); return }
             emit("record " + d.base64EncodedString())
+            guard !finished else { return }
             next += 1
             if next > last { finish() } else { arm(8, "stalled") }
         }
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        guard !finished else { return }
         guard error == nil, let history = channels[stream] else { finish("cursor"); return }
         p.setNotifyValue(true, for: history)
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        guard !finished else { return }
         guard error == nil, c.isNotifying else { finish("notify"); return }
         arm(8, "stalled")
     }
