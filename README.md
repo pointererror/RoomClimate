@@ -2,9 +2,9 @@
 
 在 Mac 上查看米家温湿度计 3 Pro 的温度、相对湿度和二氧化碳浓度。应用通过蓝牙直接接收读数，无需米家网关。历史记录保存在本机，退出窗口后也能通过桌面小组件查看。
 
-**[下载 1.0.0 正式版](https://github.com/pointererror/RoomClimate/releases/download/v1.0.0/RoomClimate-1.0.0.zip)** · [查看最新版本](https://github.com/pointererror/RoomClimate/releases/latest) · [从源码构建](#从源码构建)
+**[下载 1.0.1 正式版](https://github.com/pointererror/RoomClimate/releases/download/v1.0.1/RoomClimate-1.0.1.zip)** · [查看最新版本](https://github.com/pointererror/RoomClimate/releases/latest) · [从源码构建](#从源码构建)
 
-适用于 Apple 芯片 Mac，要求 macOS 27.3 或更高版本。应用使用本机签名，未经 Apple 公证，其他 Mac 可能会阻止打开。
+适用于 Apple 芯片 Mac。1.0.1 安装包要求 macOS 14.0 或更高版本。应用使用本机签名，未经 Apple 公证，其他 Mac 可能会阻止打开。
 
 > **下载前请确认设备。** 安装包只配对了指定的一台米家温湿度计 3 Pro（MJWSD07MMC）。其他同型号设备需要替换配对文件并自行构建。仓库与安装包中的配对信息已公开，任何人都可以提取密钥并解密用该密钥加密的广播记录。
 
@@ -59,6 +59,6 @@ zsh tests/test.sh
 zsh Native/build.sh
 ```
 
-构建脚本会下载并校验 Sparkle，最后输出本地应用路径。
+首次构建会下载并校验 Sparkle 和 OpenSSL 源码包，在项目内为 macOS 14.0 编译并缓存 OpenSSL 静态库。构建完成后输出本地应用路径。
 
 如需使用自己的同型号设备，在构建前将本机的 `Native/Device.bin` 替换为对应设备的 22 字节配对文件，前 6 字节是设备地址，后 16 字节是广播密钥。该文件已被 Git 跟踪，请勿提交个人密钥或公开分享含个人密钥的安装包。自行配对的版本请从源码更新，安装预编译包会替换配对文件。

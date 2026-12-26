@@ -29,7 +29,7 @@ def bundle(path,exe,extension):
     plist=dict(CFBundleIdentifier=identifier+('.widget' if extension else ''),
         CFBundleName='室内环境',CFBundleDisplayName='室内环境',CFBundleExecutable=exe,
         CFBundlePackageType='XPC!' if extension else 'APPL',CFBundleDevelopmentRegion='zh-Hans',
-        CFBundleShortVersionString=version,CFBundleVersion=build,LSMinimumSystemVersion='27.3')
+        CFBundleShortVersionString=version,CFBundleVersion=build,LSMinimumSystemVersion=os.environ['MACOSX_DEPLOYMENT_TARGET'])
     if extension:
         plist['NSExtension']={'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'}
     else:
@@ -53,7 +53,7 @@ label=identifier+'.collector'
     ProgramArguments=['RoomClimate','--collect'],RunAtLoad=True,
     KeepAlive=True,ProcessType='Background',ThrottleInterval=15)))
 res=app/'Contents/Resources'
-shutil.copyfile('/opt/homebrew/opt/openssl@3/LICENSE.txt',res/'OpenSSL-LICENSE.txt')
+shutil.copyfile(Path(os.environ['ROOM_OPENSSL'])/'LICENSE.txt',res/'OpenSSL-LICENSE.txt')
 shutil.copyfile('.local/Room.icns',res/'Room.icns')
 sparkle=root/'.local/deps/Sparkle'
 framework=app/'Contents/Frameworks/Sparkle.framework'
