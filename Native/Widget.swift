@@ -8,11 +8,11 @@ struct Entry: TimelineEntry {
 struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry { Entry(data:Snapshot()) }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(data:Snapshot.read()))
+        completion(Entry(data:Snapshot.readWidget()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let now = Date()
-        let data = Snapshot.read()
+        let data = Snapshot.readWidget()
         let entries = data.timelineDates(from:now).map { Entry(date:$0,data:data) }
         completion(Timeline(entries:entries,policy:.after(now.addingTimeInterval(900))))
     }

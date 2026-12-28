@@ -6,6 +6,7 @@ struct AutomaticHistory {
     private var eligibleAt: TimeInterval?
     private var attempts = 0
     private var inFlight = false
+    private(set) var needsFullRead = false
     private enum Outcome { case success, failure }
     private var outcome: Outcome?
     private var firstSignal: TimeInterval?
@@ -20,7 +21,10 @@ struct AutomaticHistory {
             case .success where now - firstSignal >= 60 && gap >= 25,
                  .failure where gap >= 10,
                  nil where gap >= 75:
+                // 上次增量校验失败后若设备已退出连接窗口，下次按键仍需全量。
+                let full = needsFullRead && outcome != .success
                 self = AutomaticHistory()
+                needsFullRead = full
             default: break
             }
         }
@@ -44,7 +48,8 @@ struct AutomaticHistory {
     mutating func finish(_ event: String, at now: TimeInterval) -> Bool {
         defer { inFlight = false }
         eligibleAt = nil
-        if inFlight && attempts < 3 && ["error connect", "error disconnect", "error timeout", "error stalled"].contains(event) {
+        if event == "error full" { needsFullRead = true }
+        if inFlight && attempts < 3 && ["error full", "error connect", "error disconnect", "error timeout", "error stalled"].contains(event) {
             return true
         }
         lastSignal = now

@@ -5,7 +5,7 @@ import AppKit
 import ServiceManagement
 
 final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
-    @Published var data = Snapshot.read()
+    @Published var data = Snapshot()
     @Published var message = ""
     @Published var syncing = false
     private var beacon: Beacon?
@@ -28,15 +28,57 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
     private var noticeTimer: Timer?
     @Published var serviceError = ""
     private var lastHistory: Data?
+    private let readings = ReadingArchive(url: folder.appendingPathComponent("readings.sqlite"))
+    @Published private(set) var archivedSeries = [String:[Point]]()
+    @Published private(set) var archivedDays = Set<Date>()
+    @Published private(set) var archiveWarning = ""
+
+    /// 近期视图最多加载一周，指定日期只读取当天，实时快照中的分钟记录不重复查询。
+    func loadReadings(day: Date?, now: Date = Date()) {
+        guard let cutoff = data.archivedBefore else { archivedSeries = [:]; return }
+        let interval = day.flatMap { Calendar.current.dateInterval(of: .day, for: $0) }
+        do {
+            archivedSeries = try readings.series(from: interval?.start ?? now.addingTimeInterval(-604800),
+                                                 to: min(cutoff, interval?.end ?? now))
+            archiveWarning = ""
+        } catch {
+            archivedSeries = [:]
+            archiveWarning = "无法读取已归档的分钟记录"
+        }
+    }
+
+    func loadRecordedDays() {
+        guard let cutoff = data.archivedBefore else { archivedDays = []; return }
+        do { archivedDays = try readings.days(before: cutoff) }
+        catch { archiveWarning = "无法读取历史日期" }
+    }
 
     init(worker:Bool = false) {
         self.worker = worker
         super.init()
-        loadHistory()
+        if !worker { reloadSnapshot() }
         begin()
     }
-    func loadHistory() {
-        guard let raw = try? Data(contentsOf:historyURL),raw != lastHistory else { return }
+
+    /// 取得写锁后重新读取快照，再从独立保存的小时记录重建摘要，防止旧快照覆盖更新的历史。
+    @discardableResult
+    func reloadSnapshot() -> Bool {
+        var snapshot: Snapshot
+        do {
+            snapshot = try Snapshot.loadPrimary(from: snapshotURL, compact: widgetURL, forWriting: channel.ownsLock)
+        } catch {
+            message = "无法读取本机快照，已保留原文件"
+            return false
+        }
+        do { try readings.restoreBoundary(in: &snapshot) }
+        catch { archiveWarning = "无法读取已归档的分钟记录" }
+        data = snapshot
+        loadHistory()
+        return true
+    }
+
+    private func loadHistory() {
+        guard let raw = try? Data(contentsOf:historyURL), raw != lastHistory || channel.ownsLock else { return }
         guard let records = try? JSONDecoder().decode([String:Data].self,from:raw) else {
             message = "历史文件无法读取，已保留原文件"
             return
@@ -46,8 +88,7 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         refreshRanges()
     }
     func claim() -> Bool {
-        guard channel.acquire() else { return false }
-        data = Snapshot.read()
+        guard channel.acquire(), reloadSnapshot() else { return false }
         guard let stored = Pairing.load() else {
             data.status = "缺少设备配对信息"
             save()
@@ -59,7 +100,6 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         save(notifyWidget:false)
         syncing = false
         message = ""
-        loadHistory()
         beacon = Beacon(pair:pair)
         manager = CBCentralManager(delegate:self,queue:nil)
         ready = true
@@ -69,9 +109,20 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
     func save(notifyWidget: Bool = true) {
         do {
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            let now = Date()
+            do {
+                try readings.archive(&data, now: now)
+                archiveWarning = ""
+            } catch {
+                // 归档失败时继续保存未裁剪的快照，下一次写入重试。
+                archiveWarning = "归档失败，分钟记录仍保留在本机快照中"
+            }
             try JSONEncoder().encode(data).write(to:snapshotURL,options:.atomic)
+            // 写入轻量文件失败时，小组件按修改时间回读主快照。
+            try? JSONEncoder().encode(data.widgetSnapshot(at: now)).write(to: widgetURL, options: .atomic)
             if notifyWidget { widgetRefresh.request() }
-        } catch { message = "无法保存本机读数" }
+        } catch { archiveWarning = "无法保存本机读数" }
+        if worker { report() }
     }
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard manager === central,channel.ownsLock else { return }
@@ -104,10 +155,11 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         let point = Point(date:Date(),value:value)
         data.values[key] = point
         if key == "battery" { return }
-        var series = data.series[key,default:[]].filter { $0.date.timeIntervalSinceNow > -604800 }
-        if let last = series.last,Int(point.date.timeIntervalSince1970)/60 == Int(last.date.timeIntervalSince1970)/60 { series.removeLast() }
-        series.append(point)
-        data.series[key] = series
+        if let last = data.series[key]?.last,
+           Int(point.date.timeIntervalSince1970)/60 == Int(last.date.timeIntervalSince1970)/60 {
+            data.series[key]?.removeLast()
+        }
+        data.series[key,default:[]].append(point)
     }
     private func startSync() {
         guard !syncing,!pair.isEmpty else { return }
@@ -119,7 +171,8 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         sync = task
         task.report = { [weak self] in self?.receive($0) }
         report()
-        task.start(pair, timeout: 12)
+        task.start(pair, timeout: 12, saved: automaticHistory.needsFullRead ? [:] : history,
+                   verifiedGaps: data.verifiedHistoryGaps ?? [:])
     }
 
     /// 由采集进程清除提示，避免重新打开窗口时重复显示上次同步结果。
@@ -133,30 +186,23 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
         }
     }
 
-    // 设备历史帧按高值、低值排列。CO₂ 为双零时保留温湿度，跳过缺失的 CO₂。
-    private func hourlyRanges(_ rows:[String:Data]) -> [String:[RangeSample]] {
-        var result = [String:[RangeSample]]()
-        for (stamp,d) in rows {
-            guard let seconds = Double(stamp),d.count == 18 else { continue }
-            let date = Date(timeIntervalSince1970:seconds)
-            guard seconds >= 946684800 && date.timeIntervalSinceNow <= 300 else { continue }
-            func word(_ index:Int) -> UInt16 { UInt16(d[index]) | UInt16(d[index+1]) << 8 }
-            let t = Double(Int16(bitPattern:word(13)))/10, top = Double(Int16(bitPattern:word(8)))/10
-            if t >= -30 && t <= top && top <= 100 {
-                result["temp",default:[]].append(RangeSample(date:date,low:t,high:top))
-            }
-            if d[15] <= d[10] && d[10] <= 100 {
-                result["humidity",default:[]].append(RangeSample(date:date,low:Double(d[15]),high:Double(d[10])))
-            }
-            if word(16) >= 400 && word(16) <= word(11) && word(11) <= 5000 {
-                result["co2",default:[]].append(RangeSample(date:date,low:Double(word(16)),high:Double(word(11))))
-            }
-        }
-        return result
-    }
     private func refreshRanges() {
-        archive = hourlyRanges(history).mapValues { $0.sorted { $0.date < $1.date } }
-        data.ranges = archive.mapValues { $0.filter { $0.date.timeIntervalSinceNow > -86400 } }
+        let now = Date()
+        var result = [String:[RangeSample]]()
+        for (key, row) in history {
+            guard let reading = HistoryReading(row, now: now), Int(key) == reading.stamp else { continue }
+            let date = Date(timeIntervalSince1970: Double(reading.stamp))
+            func append(_ metric: String, _ range: ClosedRange<Double>?) {
+                guard let range else { return }
+                result[metric, default: []].append(RangeSample(date: date, low: range.lowerBound, high: range.upperBound))
+            }
+            append("temp", reading.temperature)
+            append("humidity", reading.humidity)
+            append("co2", reading.co2)
+        }
+        archive = result.mapValues { $0.sorted { $0.date < $1.date } }
+        let start = now.addingTimeInterval(-86400)
+        data.ranges = archive.mapValues { $0.filter { $0.end > start } }
     }
     private func receive(_ event:String) {
         guard channel.ownsLock else { return }
@@ -181,34 +227,36 @@ final class Room: NSObject, ObservableObject, CBCentralManagerDelegate {
             if let v = bytes?.first,v <= 100 { add("battery",Double(v)); save() }
         case "done","error":
             syncing = false
+            let completedGaps = sync?.completedGaps
             sync = nil
             guard event == "done" else {
                 let retry = automaticHistory.finish(event, at: ProcessInfo.processInfo.systemUptime)
-                showResult(retry ? "连接中断，再次收到广播时会自动重试" : "同步未完成，待设备退出连接模式 10 秒后再按按钮", seconds: 10)
+                let hint = automaticHistory.needsFullRead ? "将重试完整同步" : "连接中断，再次收到广播时会自动重试"
+                showResult(retry ? hint : "同步未完成，待设备退出连接模式 10 秒后再按按钮", seconds: 10)
                 return
             }
             // 写入成功后才进入成功去重期，文件冲突和保存失败允许更快重试。
             var saved = false
             defer { automaticHistory.finish(saved ? "done" : "error save", at: ProcessInfo.processInfo.systemUptime) }
-            var records = history
-            for row in pending {
-                let ts = row[4..<8].reversed().reduce(0) { ($0 << 8) | Int($1) }
-                records[String(ts)] = row
-            }
+            var merge = HistoryMerge(records: history)
+            merge.apply(pending)
             do {
-                if FileManager.default.fileExists(atPath:historyURL.path),try Data(contentsOf:historyURL) != lastHistory {
-                    showResult("历史文件已变化，请稍后再按一下温湿度计按钮", seconds: 10)
-                    loadHistory()
-                    return
+                let written = try merge.persist(to: historyURL, previous: lastHistory)
+                if let raw = written {
+                    lastHistory = raw
+                    history = merge.records
+                    refreshRanges()
                 }
-                let raw = try JSONEncoder().encode(records)
-                try raw.write(to:historyURL,options:.atomic)
-                saved = true
-                lastHistory = raw
-                showResult("已同步 \(pending.count) 条记录")
-                history = records
-                refreshRanges()
-                save()
+                // 即使记录内容未变化，也要记住这次全量读取确认过的时间断层。
+                if merge.rejected == 0, let completedGaps, completedGaps != (data.verifiedHistoryGaps ?? [:]) {
+                    data.verifiedHistoryGaps = completedGaps.isEmpty ? nil : completedGaps
+                    save(notifyWidget: written != nil)
+                } else if written != nil { save() }
+                saved = merge.rejected == 0
+                showResult(merge.summary)
+            } catch HistoryMerge.SaveError.changed {
+                showResult("历史文件已变化，请稍后再按一下温湿度计按钮", seconds: 10)
+                loadHistory()
             } catch { showResult("历史记录保存失败，请检查磁盘空间后再按温湿度计按钮", seconds: 10) }
         default: break
         }

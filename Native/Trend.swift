@@ -31,7 +31,7 @@ struct Trend {
         let interval: TimeInterval = span <= 3600 ? 60 : span <= 21600 ? 180 : (wholeDay || span <= 86400) ? 600 : 3600
         self.interval = interval
         let points = points.filter { $0.date >= start && (wholeDay ? $0.date < end : $0.date <= end) }
-        let bands = bands.filter { $0.date < end && $0.date.addingTimeInterval(3600) > start }
+        let bands = bands.filter { $0.visibleInterval(from: start, to: end) != nil }
         self.points = points
         self.bands = bands
         low = (points.map(\.value) + bands.map(\.low)).min()
@@ -53,7 +53,7 @@ struct Trend {
             while bandIndex < bands.count && left.timeIntervalSince(bands[bandIndex].date) >= 3600 { bandIndex += 1 }
             // 时间格与整点不一定对齐，选择覆盖时长更大的范围，保留首尾不足一格的记录。
             func overlap(_ band: RangeSample) -> TimeInterval {
-                min(right,band.date.addingTimeInterval(3600)).timeIntervalSince(max(left,band.date))
+                band.visibleInterval(from: left, to: right)?.duration ?? 0
             }
             if let band = bands[bandIndex...].prefix(while: { $0.date < right }).max(by: { overlap($0) < overlap($1) }) {
                 let center = max(left,band.date).addingTimeInterval(overlap(band)/2)

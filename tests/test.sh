@@ -35,3 +35,5 @@ swiftc -module-cache-path .local/swift Native/Shared.swift Native/Trend.swift te
 .local/checkTrend
 swiftc -module-cache-path .local/swift Native/Shared.swift Native/Trend.swift Native/HistoryCalendar.swift tests/HistoryCalendarTests.swift -o .local/checkCalendar
 .local/checkCalendar
+swiftc -module-cache-path .local/swift Native/Shared.swift Native/ReadingArchive.swift tests/ReadingArchiveTests.swift -o .local/checkArchive
+.local/checkArchive

@@ -2,10 +2,24 @@ import Foundation
 
 @main
 struct TrendTests {
-    static func main() {
+    static func main() throws {
         let start = Date(timeIntervalSince1970:1700000000)
         func time(_ minutes: Int) -> Date { start.addingTimeInterval(Double(minutes)*60) }
         let hour = RangeSample(date:start,low:10,high:20)
+        // 两边各跨半小时的范围都应出现，恰好结束或开始于边界的范围不应出现。
+        let crossing = [-60,-30,1410,1440].map { RangeSample(date:time($0),low:10,high:20) }
+        let dayTrend = Trend(points:[],bands:crossing,start:start,end:time(1440))
+        var snapshot = Snapshot()
+        snapshot.ranges = ["temp":crossing]
+        snapshot.verifiedHistoryGaps = [2:1700007200, 3:1700014400]
+        let reopened = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(snapshot))
+        precondition(reopened.verifiedHistoryGaps == snapshot.verifiedHistoryGaps)
+        let light = reopened.widgetSnapshot(at:time(1440))
+        precondition(light.verifiedHistoryGaps == nil)
+        let visible = light.ranges!["temp"]!
+        precondition(visible.map(\.date) == [time(-30), time(1410)] && visible.map(\.date) == dayTrend.bands.map(\.date))
+        precondition(visible[0].visibleInterval(from:start,to:time(1440)) == DateInterval(start:start,end:time(30)))
+        precondition(visible[1].visibleInterval(from:start,to:time(1440)) == DateInterval(start:time(1410),end:time(1440)))
         let missing = Trend(points:[],bands:[],start:start,end:time(60))
         precondition(missing.samples.isEmpty && missing.average == nil && missing.segments.isEmpty)
         let only = Trend(points:[],bands:[hour],start:start,end:time(60))

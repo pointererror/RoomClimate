@@ -108,12 +108,11 @@ extension Room {
         ready = true
         syncing = state.syncing
         message = state.message
-        data = Snapshot.read()
-        loadHistory()
+        reloadSnapshot()
     }
     func report() {
         guard worker,channel.ownsLock else { return }
-        do { try channel.publish(syncing:syncing,message:message) }
+        do { try channel.publish(syncing:syncing,message:archiveWarning.isEmpty ? message : archiveWarning) }
         catch { message = "后台状态保存失败" }
     }
     func refreshService() {
@@ -131,7 +130,7 @@ extension Room {
         message = ""
         guard channel.acquire() else { data.status = "正在停止"; return }
         defer { channel.release() }
-        data = Snapshot.read()
+        guard reloadSnapshot() else { return }
         data.status = label
         save()
     }

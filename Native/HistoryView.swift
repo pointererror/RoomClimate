@@ -8,7 +8,8 @@ private struct HistorySlice {
     init(room: Room,index: Int,start: Date,end: Date,wholeDay: Bool) {
         self.index = index
         let key = metrics[index].0
-        trend = Trend(points:room.data.series[key] ?? [],bands:room.archive[key] ?? [],start:start,end:end,wholeDay:wholeDay)
+        let points = (room.archivedSeries[key] ?? []) + (room.data.series[key] ?? [])
+        trend = Trend(points:points,bands:room.archive[key] ?? [],start:start,end:end,wholeDay:wholeDay)
     }
 
     func number(_ value: Double?) -> String {
@@ -265,6 +266,8 @@ struct Panel: View {
                     }
                     if !room.serviceError.isEmpty {
                         Text(room.serviceError).font(.caption).foregroundStyle(.orange)
+                    } else if !room.archiveWarning.isEmpty {
+                        Text(room.archiveWarning).font(.caption).foregroundStyle(.orange)
                     } else if !room.message.isEmpty {
                         HStack(spacing:5) {
                             if room.syncing { ProgressView().controlSize(.small) }
@@ -277,11 +280,11 @@ struct Panel: View {
                     ForEach(displayOrder,id:\.self) { i in
                         let m = metrics[i]
                         let point = room.data.values[m.0]
-                        let stale = i == 0 && room.data.staleCO2(at:context.date)
+                        let stale = room.data.isStale(m.0, at:context.date)
                         VStack(alignment:.leading,spacing:5) {
                             Label(m.1,systemImage:m.3).foregroundStyle(m.4)
                             HStack(alignment:.lastTextBaseline) {
-                                Text(room.data.display(m.0,at:context.date)).font(.system(size:i == 0 ? 28 : 37,weight:.medium,design:.rounded))
+                                Text(room.data.display(m.0)).font(.system(size:i == 0 ? 28 : 37,weight:.medium,design:.rounded))
                                 Text(m.2).foregroundStyle(.white.opacity(0.75))
                             }.foregroundStyle(stale ? Color(white:0.76) : .white)
                             Text(point.map { stale ? "上次读数 " + clock($0.date,day:!Calendar.current.isDateInToday($0.date)) : updateLabel($0.date) } ?? "等待读数").font(.caption).foregroundStyle(.white.opacity(0.72))
@@ -296,6 +299,11 @@ struct Panel: View {
                 }
             }.padding(22).monospacedDigit()
         }.frame(minWidth:860,idealWidth:940,maxWidth:1400)
+        .onChange(of:room.data.archivedBefore, initial:true) {
+            room.loadReadings(day:period.day)
+            if calendarOpen { room.loadRecordedDays() }
+        }
+        .onChange(of:period.day) { room.loadReadings(day:period.day) }
         .onChange(of:updates.recovering) {
             if !updates.recovering { room.refreshService() }
         }
@@ -305,7 +313,7 @@ struct Panel: View {
             Text("历史趋势").font(.headline)
             HStack(spacing:2) {
                 dayArrow(-1,now:now)
-                Button { calendarOpen.toggle() } label: {
+                Button { room.loadRecordedDays(); calendarOpen.toggle() } label: {
                     Text(period.navigationTitle(now:now))
                         .font(.callout.weight(.medium))
                         .padding(.horizontal,8).frame(height:24)
@@ -317,7 +325,7 @@ struct Panel: View {
                 .onHover { dateHovered = $0 }
                 .popover(isPresented:$calendarOpen,arrowEdge:.bottom) {
                     HistoryCalendar(period:period,now:now,
-                        recorded:period.recordedDays(series:room.data.series,archive:room.archive)) { day in
+                        recorded:period.recordedDays(series:room.data.series,archive:room.archive).union(room.archivedDays)) { day in
                         period.day = day
                         calendarOpen = false
                     }
